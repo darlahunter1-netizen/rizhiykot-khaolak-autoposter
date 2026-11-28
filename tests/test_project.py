@@ -295,11 +295,10 @@ class RepositoryTests(unittest.TestCase):
 
         path = ROOT / ".github/workflows/daily.yml"
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        # GitHub has no workflow-level `if:`; the lock lives on the job.
+        # GitHub has no workflow-level `if:`, and the job must stay runnable so
+        # a closed lock still gives a dry run. The switch gates production only.
         self.assertNotIn("if", data)
-        job_if = str(data["jobs"]["publish"].get("if"))
-        self.assertIn("RIZHIYKOT_SCHEDULE_ARMED", job_if)
-        self.assertIn("'yes'", job_if)
+        self.assertNotIn("if", data["jobs"]["publish"])
         text = path.read_text(encoding="utf-8")
         # The mode step must check the same switch again, so deleting the job
         # level `if:` alone cannot silently arm production.
@@ -309,6 +308,44 @@ class RepositoryTests(unittest.TestCase):
         # And the lock must be documented, not a hidden trap.
         setup = (ROOT / "SETUP.md").read_text(encoding="utf-8")
         self.assertIn("RIZHIYKOT_SCHEDULE_ARMED", setup)
+
+    def test_mode_step_behaviour(self):
+        """Run the real mode-decision shell block with different switches."""
+        import os
+        import subprocess
+        import tempfile
+
+        import yaml
+
+        data = yaml.safe_load((ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8"))
+        step = next(s for s in data["jobs"]["publish"]["steps"] if s.get("id") == "mode")
+        script = step["run"]
+
+        def decide(armed, event, mode="dry-run", confirm=""):
+            with tempfile.NamedTemporaryFile("w+", suffix=".out", delete=False) as fh:
+                out_path = fh.name
+            env = dict(os.environ, GITHUB_OUTPUT=out_path, ARMED=armed,
+                       EVENT=event, INPUT_MODE=mode, INPUT_CONFIRM=confirm)
+            try:
+                proc = subprocess.run(["bash", "-e", "-c", script], env=env,
+                                      capture_output=True, text=True, timeout=30)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                text = pathlib.Path(out_path).read_text()
+            finally:
+                os.unlink(out_path)
+            live = [ln.split("=", 1)[1] for ln in text.splitlines() if ln.startswith("live=")]
+            self.assertEqual(len(live), 1, text)
+            return live[0]
+
+        # Locked: nothing can go live, whatever the trigger says.
+        self.assertEqual(decide("", "schedule"), "false")
+        self.assertEqual(decide("no", "schedule"), "false")
+        self.assertEqual(decide("", "workflow_dispatch", "publish", "PUBLISH"), "false")
+        # Armed: a scheduled run is production, a manual one needs both inputs.
+        self.assertEqual(decide("yes", "schedule"), "true")
+        self.assertEqual(decide("yes", "workflow_dispatch", "publish", "PUBLISH"), "true")
+        self.assertEqual(decide("yes", "workflow_dispatch", "dry-run", "PUBLISH"), "false")
+        self.assertEqual(decide("yes", "workflow_dispatch", "publish", ""), "false")
 
     def test_workflow_uses_prefixed_secrets_only(self):
         text = (ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8")

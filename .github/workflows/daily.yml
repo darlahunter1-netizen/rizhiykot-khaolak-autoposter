@@ -33,11 +33,9 @@ concurrency:
 jobs:
   publish:
     name: prepare and schedule
-    # Safety switch. While the repository variable RIZHIYKOT_SCHEDULE_ARMED is
-    # not "yes" the whole job is skipped: no cron, no manual run, no post.
-    # The mode step below checks the same variable a second time, so deleting
-    # one check alone cannot arm production by accident.
-    if: ${{ vars.RIZHIYKOT_SCHEDULE_ARMED == 'yes' }}
+    # No job-level `if:` on purpose: a closed lock must still allow a harmless
+    # dry run, so the daily batch stays visible instead of silently vanishing.
+    # The switch lives in the mode step below and gates production only.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -84,7 +82,8 @@ jobs:
           # Without lock 1 everything is a dry run, whatever the cron or inputs say.
           if [ "$ARMED" != "yes" ]; then
             echo "live=false" >> "$GITHUB_OUTPUT"
-            echo "mode=dry run (lock: RIZHIYKOT_SCHEDULE_ARMED is not 'yes')" >> "$GITHUB_OUTPUT"
+            echo "mode=dry run (locked: RIZHIYKOT_SCHEDULE_ARMED is not 'yes')" >> "$GITHUB_OUTPUT"
+            echo "::notice::Schedule lock is closed - this run only plans, nothing is sent. Set the repository variable RIZHIYKOT_SCHEDULE_ARMED=yes to allow real posts."
             exit 0
           fi
           if [ "$EVENT" = "schedule" ]; then
