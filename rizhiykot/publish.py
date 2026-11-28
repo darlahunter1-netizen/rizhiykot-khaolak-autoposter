@@ -1,0 +1,223 @@
+"""Orchestration: one slot in, one scheduled post out.
+
+The order is deliberate and idempotent:
+
+  1. refuse to run at all if the environment looks like DateFlow's;
+  2. read the Buffer queue and skip a slot that is already occupied;
+  3. build the media, upload it to the public release;
+  4. validate the payload, dry-run it, then re-check the slot and create it;
+  5. never backfill: a slot in the past is skipped, not published late.
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import buffer as buffer_mod
+from . import illustrations, render, scenes as scenes_mod
+from .config import Config, ConfigError
+from .state import State
+
+
+class PublishError(RuntimeError):
+    """A safe, printable publish error."""
+
+
+@dataclass
+class SlotPlan:
+    slot: str
+    kind: str
+    due_at: str
+    local_label: str
+    scene_id: str = ""
+    skip_reason: str = ""
+    media: list[Path] = field(default_factory=list)
+    public_urls: list[str] = field(default_factory=list)
+    created: bool = False
+    dry_run: bool = False
+
+    @property
+    def skipped(self) -> bool:
+        return bool(self.skip_reason)
+
+
+def _log(message: str) -> None:
+    print(message, flush=True)
+
+
+def reload_scenes() -> list[scenes_mod.Scene]:
+    return scenes_mod.load_scenes()
+
+
+def plan_slot(cfg: Config, state: State, kind: str, day_key: str) -> scenes_mod.Scene:
+    """Pick the scene deterministically and remember it in the state file."""
+    bank = reload_scenes()
+    ok, reason = True, "ok"
+    valid = []
+    for scene in bank:
+        passed, why = scenes_mod.validate_scene(scene)
+        if passed:
+            valid.append(scene)
+        else:
+            _log(f"  skip scene {scene.id}: {why}")
+    if not valid:
+        raise PublishError("the scene bank has no valid scenes left")
+
+    known = state.scene_for(day_key, kind)
+    if known:
+        match = next((s for s in valid if s.id == known), None)
+        if match:
+            return match
+
+    used = state.used_ids()
+    chosen = scenes_mod.choose_for_slot(valid, kind, used, day_index=state.day_index(day_key))
+    state.remember_scene(day_key, kind, chosen.id)
+    return chosen
+
+
+def build_media(cfg: Config, scene: scenes_mod.Scene, work: Path) -> tuple[list[Path], str]:
+    """Return the files to host and a one-word description of where they came from."""
+    work.mkdir(parents=True, exist_ok=True)
+    image = illustrations.make_image(
+        scene.illustration,
+        work / f"{scene.id}.png",
+        pollinations_enabled=cfg.pollinations_enabled,
+        gemini_key=cfg.gemini_key,
+        gemini_model=cfg.gemini_model,
+    )
+    _log(f"  illustration: {image}")
+
+    if scene.kind == "carousel":
+        from .carousel import build_carousel
+
+        slides = build_carousel(
+            background=image.path,
+            title=scene.hook_ru,
+            kicker="Rizhiy Kot",
+            slides_text=scene.slides_ru,
+            cta=scene.cta_ru,
+            handle="@rizhiykot.khaolak",
+            out_dir=work / f"{scene.id}_slides",
+        )
+        _log(f"  slides: {len(slides)}")
+        return [s.path for s in slides], image.source
+
+    reel = render.render_reel(
+        script=scene.voiceover(),
+        illustration=image.path,
+        terms=scene.terms,
+        mpt_dir=Path(cfg.mpt_dir),
+        out_dir=work,
+        dry_run=not cfg.mpt_dir or os.getenv("RIZHIYKOT_NO_RENDER") == "1",
+    )
+    if reel is None:
+        _log("  render: skipped (dry run)")
+        return [], image.source
+    _log(f"  reel: {reel.path.name} {reel.duration:.1f}s {reel.width}x{reel.height}")
+    return [reel.path], image.source
+
+
+def schedule_day(
+    cfg: Config,
+    state: State,
+    slots: list[dict],
+    *,
+    live: bool = False,
+    work: Path | None = None,
+) -> list[SlotPlan]:
+    """Prepare and (optionally) create posts for the given future slots."""
+    cfg.check_isolation()
+    if live:
+        cfg.require_publish()
+
+    work = work or Path(cfg.work_dir)
+    plans: list[SlotPlan] = []
+
+    existing = []
+    if cfg.buffer_key and cfg.buffer_org_id and cfg.buffer_channel_id:
+        try:
+            existing = buffer_mod.list_posts(
+                cfg.buffer_key, cfg.buffer_org_id, cfg.buffer_channel_id
+            )
+            _log(f"  buffer queue: {len(existing)} post(s) visible")
+        except buffer_mod.BufferError as exc:
+            if live:
+                raise PublishError(str(exc)) from exc
+            _log(f"  buffer queue unavailable ({exc}); continuing in dry run")
+    else:
+        _log("  buffer is not configured: queue and slots are not checked")
+
+    for slot in slots:
+        plan = SlotPlan(
+            slot=slot["slot"],
+            kind=slot["kind"],
+            due_at=slot["due_at"],
+            local_label=slot["local"].strftime("%Y-%m-%d %H:%M %Z"),
+        )
+        plans.append(plan)
+
+        if existing and buffer_mod.slot_is_taken(existing, plan.due_at, cfg.buffer_channel_id):
+            plan.skip_reason = "slot already occupied in Buffer"
+            _log(f"  {plan.slot}: skip, already scheduled at {plan.local_label}")
+            continue
+
+        day_key = slot["local"].strftime("%Y-%m-%d")
+        scene = plan_slot(cfg, state, plan.kind, day_key)
+        plan.scene_id = scene.id
+        _log(f"  {plan.slot}: {scene.id} '{scene.hook_ru}' for {plan.local_label}")
+
+        plan.dry_run = not live
+        if not live:
+            _log("    dry run: media is not generated and nothing is sent")
+            continue
+
+        media, source = build_media(cfg, scene, work / scene.id)
+        if not media:
+            raise PublishError(f"{scene.id}: no media was produced")
+        plan.media = media
+
+        uploader = _uploader(cfg)
+        urls = uploader(media)
+        plan.public_urls = urls
+        _log(f"    hosted {len(urls)} file(s) from {source}")
+
+        role = "reel" if scene.kind == "reel" else "carousel"
+        if role == "reel":
+            assets = [buffer_mod.video_asset(urls[0])]
+        else:
+            assets = [buffer_mod.image_asset(url) for url in urls]
+
+        payload = buffer_mod.build_payload(
+            cfg.buffer_channel_id, scene.caption(), plan.due_at, role, assets
+        )
+        buffer_mod.validate_payload(payload)
+
+        payload_path = work / f"{scene.id}_payload.json"
+        code, out, err = buffer_mod.create_post(payload, payload_path, dry_run=True)
+        if code != 0:
+            raise PublishError(f"buffer dry-run rejected the payload: {err.strip()[:300]}")
+
+        # Re-check right before the real call: another run may have filled it.
+        fresh = buffer_mod.list_posts(cfg.buffer_key, cfg.buffer_org_id, cfg.buffer_channel_id)
+        if buffer_mod.slot_is_taken(fresh, plan.due_at, cfg.buffer_channel_id):
+            plan.skip_reason = "slot was taken by a concurrent run"
+            _log("    skip: the slot was taken while we prepared it")
+            continue
+
+        code, out, err = buffer_mod.create_post(payload, payload_path, dry_run=False)
+        if code != 0:
+            raise PublishError(f"buffer refused the post: {err.strip()[:300]}")
+        plan.created = True
+        _log("    post created")
+
+    state.save()
+    return plans
+
+
+def _uploader(cfg: Config):
+    from .release import upload_many
+
+    return lambda paths: upload_many(cfg, paths)

@@ -1,0 +1,303 @@
+{
+  "_comment": "Evergreen scene bank for Rizhiy Kot. No prices, no stock claims, no reviews, no address, no opening hours. Every visual is explicitly an AI illustration. Texts are original.",
+  "max_scenes_per_day": 14,
+  "scenes": [
+    {
+      "id": "RK-R01",
+      "kind": "reel",
+      "topic": "kot_superstition",
+      "hook_ru": "В Таиланде рыжий кот приносит удачу",
+      "body_ru": "Кажется, это просто суеверие. Но он сидит на полке, смотрит на всех сверху и ведёт себя так, будто удача в этом доме зависит лично от него. Мы не спорим. На всякий случай не спорим. Так спокойнее всем, включая кота.",
+      "cta_ru": "Подпишись, если тоже веришь в рыжих",
+      "hook_en": "In Thailand a ginger cat is said to bring luck",
+      "body_en": "People here believe a ginger cat in the house means money. Ours takes this responsibility extremely seriously.",
+      "cta_en": "Follow if you believe in ginger cats too",
+      "terms": "cozy thai cafe interior, warm terracotta wall, ceramic cups",
+      "illustration": "a plump ginger cat sitting like a lucky charm statue on a wooden shelf, terracotta and cream palette, warm light, illustrated storybook style, not a photo",
+      "illustration_en": "ginger cat as a lucky charm, storybook illustration"
+    },
+    {
+      "id": "RK-R02",
+      "kind": "reel",
+      "topic": "soup_weather",
+      "hook_ru": "В Таиланде суп едят и в жару",
+      "body_ru": "Кажется, что горячее нужно только зимой. Здесь суп — это способ почувствовать себя дома, когда за окном плюс тридцать и влажно. Ложка за ложкой, и день встаёт на место. Особенно если рядом кто-то сидит и молчит.",
+      "cta_ru": "Расскажи в комментариях, что согревает тебя",
+      "hook_en": "In Thailand people eat hot soup in the heat",
+      "body_en": "Hot food sounds wrong in a warm country. But a bowl of soup is how you feel at home, even at thirty degrees.",
+      "cta_en": "Tell us in the comments what warms you up",
+      "terms": "steaming soup bowl, warm kitchen, linen tablecloth",
+      "illustration": "a steaming bowl of soup on a wooden table, visible steam, warm cream and terracotta tones, cozy illustrated style, not a photo",
+      "illustration_en": "steaming soup, cozy illustration"
+    },
+    {
+      "id": "RK-R03",
+      "kind": "reel",
+      "topic": "cat_vs_food",
+      "hook_ru": "Кот считает, что вся еда его",
+      "body_ru": "Он не голоден. Он проверяет, вдруг вы передумали. Каждый раз. По расписанию. И самое обидное — иногда это действительно работает. Он знает, что делает. Вопрос только в том, кто кого здесь на самом деле воспитывает, и ответ обычно не в нашу пользу.",
+      "cta_ru": "Поставь лайк, если у тебя так же",
+      "hook_en": "The cat believes all food is his",
+      "body_en": "He is not hungry. He is checking in case you changed your mind. Every time. On schedule.",
+      "cta_en": "Like this if your cat does the same",
+      "terms": "ginger cat near food bowl, warm kitchen counter",
+      "illustration": "a ginger cat with hopeful eyes sitting next to a covered serving dish, warm kitchen, illustrated cartoon style, not a photo",
+      "illustration_en": "hopeful cat by a covered dish, cartoon illustration"
+    },
+    {
+      "id": "RK-R04",
+      "kind": "reel",
+      "topic": "dumplings_hands",
+      "hook_ru": "Пельмени лепят руками, и это важно",
+      "body_ru": "Машина сделает ровнее, спорить не о чем. Но руки делают так, чтобы за столом было о чём поговорить. У каждого своя форма, и это не брак — это подпись. Поэтому лепим вместе, едим тоже вместе, и никто не считает, у кого форма правильнее.",
+      "cta_ru": "Сохрани, если любишь лепить сам",
+      "hook_en": "Dumplings are folded by hand, and that matters",
+      "body_en": "A machine makes them more even. Hands make the table worth sitting at. Every shape is different, and that is not a defect.",
+      "cta_en": "Save this if you like folding them yourself",
+      "terms": "hands folding dumplings, flour dust, warm wooden table",
+      "illustration": "close-up illustrated hands folding dumplings on a floured wooden table, warm terracotta light, storybook style, not a photo",
+      "illustration_en": "hands folding dumplings, illustrated"
+    },
+    {
+      "id": "RK-R05",
+      "kind": "reel",
+      "topic": "russian_food_explainer",
+      "hook_ru": "Русская кухня — это не только водка",
+      "body_ru": "Тесто, крупы, коренья и очень много времени у печи. Простая еда, которую готовят медленно, чтобы потом стало тепло. Без экзотики, без стереотипов и без спешки. И это гораздо интереснее, чем принято думать, когда речь заходит о еде.",
+      "cta_ru": "Подпишись, расскажем больше без стереотипов",
+      "hook_en": "Russian food is not only vodka",
+      "body_en": "It is dough, grains, root vegetables and a lot of time by the stove. Simple food, cooked slowly, so that later you feel warm.",
+      "cta_en": "Follow for more, without the stereotypes",
+      "terms": "rustic bread loaves, root vegetables, warm pantry",
+      "illustration": "rustic bread and root vegetables arranged on a linen cloth, warm brown and cream palette, illustrated cookbook style, not a photo",
+      "illustration_en": "bread and root vegetables, cookbook illustration"
+    },
+    {
+      "id": "RK-R06",
+      "kind": "reel",
+      "topic": "khao_lak_rain",
+      "hook_ru": "В сезон дождей здесь особенно уютно",
+      "body_ru": "Дождь не мешает прогулке, он её меняет. Снаружи вода, внутри тепло и пахнет тестом. В сезон дождей это лучшее, что можно сделать с вечером, — остаться и никуда не спешить. За окном шумит, внутри тихо, и это идеальный баланс.",
+      "cta_ru": "Сохрани для следующего дождливого дня",
+      "hook_en": "Rainy season here is especially cozy",
+      "body_en": "Rain does not ruin a walk, it changes it. Water outside, warmth and the smell of dough inside.",
+      "cta_en": "Save this for the next rainy day",
+      "terms": "tropical rain on window, warm interior light",
+      "illustration": "rain running down a window with warm lamp light inside and blurred tropical greenery outside, illustrated, not a photo",
+      "illustration_en": "rain on window, warm interior, illustration"
+    },
+    {
+      "id": "RK-R07",
+      "kind": "reel",
+      "topic": "cat_languages",
+      "hook_ru": "Кот понимает два языка и ни один не слушается",
+      "body_ru": "По-русски он игнорирует. По-тайски делает вид, что занят. Единственный язык, на котором он отвечает сразу, — это шуршание пакета где-то на кухне. Остальные языки, к сожалению, в его системе ценностей не считаются совсем.",
+      "cta_ru": "Отметь друга, у которого такой кот",
+      "hook_en": "The cat understands two languages and obeys neither",
+      "body_en": "In Russian he ignores you. In Thai he pretends to be busy. The one universal language is the rustle of a bag.",
+      "cta_en": "Tag a friend with a cat like this",
+      "terms": "ginger cat lying on warm tiles, lazy afternoon light",
+      "illustration": "a relaxed ginger cat stretched on warm terracotta tiles, afternoon light, illustrated cartoon style, not a photo",
+      "illustration_en": "lazy ginger cat on tiles, cartoon"
+    },
+    {
+      "id": "RK-C01",
+      "kind": "carousel",
+      "topic": "what_is_russian_cuisine",
+      "hook_ru": "Пять вещей, которые стоит знать о русской кухне",
+      "body_ru": "Короткий разбор без мифов: тесто, супы, заготовки, чай и то, что еда здесь про людей.",
+      "cta_ru": "Сохрани пост, пригодится",
+      "hook_en": "Five things worth knowing about Russian food",
+      "body_en": "A short guide without the myths: dough, soups, preserves, tea, and the fact that food here is about people.",
+      "cta_en": "Save this post for later",
+      "slides_ru": [
+        "Русская кухня — про долгую готовку",
+        "Тесто — основа половины блюд",
+        "Суп — не первое блюдо, а настроение",
+        "Заготовки — это про запас и заботу",
+        "Чай — это пауза, а не напиток",
+        "Еда здесь всегда про людей"
+      ],
+      "slides_en": [
+        "Russian food is about slow cooking",
+        "Dough is half the menu",
+        "Soup is a mood, not a course",
+        "Preserves are about care and winter",
+        "Tea is a pause, not a drink",
+        "Food here is always about people"
+      ],
+      "illustration": "warm still life of a Russian tea setting, samovar-like kettle, cream and terracotta, illustrated cookbook style, not a photo",
+      "illustration_en": "Russian tea still life, illustration"
+    },
+    {
+      "id": "RK-C02",
+      "kind": "carousel",
+      "topic": "ginger_cat_luck",
+      "hook_ru": "Почему рыжих котов здесь любят",
+      "body_ru": "Немного про суеверия, немного про характер и много про то, почему рыжий кот — хороший сосед.",
+      "cta_ru": "Подпишись, если любишь рыжих",
+      "hook_en": "Why ginger cats are loved here",
+      "body_en": "A little about superstition, a little about character, and a lot about why a ginger cat is a good neighbour.",
+      "cta_en": "Follow if you love ginger cats",
+      "slides_ru": [
+        "Рыжий кот считается приметой удачи",
+        "Рыжих часто считают самыми общительными",
+        "Они громкие, и это часть обаяния",
+        "Они выбирают одного человека и следят за ним",
+        "Любовь к ним здесь почти всеобщая",
+        "Наш кот знает о своей репутации"
+      ],
+      "slides_en": [
+        "A ginger cat is a luck sign here",
+        "Gingers are often called the friendliest",
+        "They are loud, and that is part of the charm",
+        "They pick one person and follow them",
+        "The love for them here is nearly universal",
+        "Ours is fully aware of his reputation"
+      ],
+      "illustration": "ginger cat curled on a cream cushion with terracotta wall behind, illustrated storybook style, not a photo",
+      "illustration_en": "ginger cat on a cushion, illustration"
+    },
+    {
+      "id": "RK-C03",
+      "kind": "carousel",
+      "topic": "traveller_questions",
+      "hook_ru": "Что обычно спрашивают про русскую еду",
+      "body_ru": "Собрали типичные вопросы гостей и короткие ответы — без лекций и без спойлеров меню.",
+      "cta_ru": "Задай свой вопрос в комментариях",
+      "hook_en": "Questions people ask about Russian food",
+      "body_en": "The usual questions from guests with short answers, no lectures and no menu spoilers.",
+      "cta_en": "Ask your question in the comments",
+      "slides_ru": [
+        "Это острое? — Обычно нет",
+        "Это сытно? — Очень",
+        "Что взять впервые? — Начните с простого",
+        "Есть ли вегетарианское? — Обсудим отдельно",
+        "Это дорого? — Зависит от выбора",
+        "Можно ли на вынос? — Спросите у нас",
+        "Лучше спросить, чем угадывать"
+      ],
+      "slides_en": [
+        "Is it spicy? — Usually not",
+        "Is it filling? — Very",
+        "What to order first? — Start simple",
+        "Any vegetarian options? — Worth asking",
+        "Is it expensive? — Depends on the order",
+        "Can I take it away? — Just ask",
+        "Better to ask than to guess"
+      ],
+      "illustration": "illustrated menu board with blank warm cards, no text, terracotta and cream, cozy cafe style",
+      "illustration_en": "blank illustrated menu board, cafe style"
+    },
+    {
+      "id": "RK-C04",
+      "kind": "carousel",
+      "topic": "how_dumplings_are_made",
+      "hook_ru": "Как лепить пельмени: короткий разбор",
+      "body_ru": "Четыре шага, которые делают разницу между пельменем и комком теста.",
+      "cta_ru": "Сохрани и попробуй дома",
+      "hook_en": "How dumplings get folded: a short guide",
+      "body_en": "Four steps that separate a dumpling from a lump of dough.",
+      "cta_en": "Save it and try at home",
+      "slides_ru": [
+        "Тесто должно отдохнуть",
+        "Начинка холодная, иначе тесто рвётся",
+        "Край защипываем плотно и до конца",
+        "Форма — любая, лишь бы держалась",
+        "Варим и не отходим от кастрюли"
+      ],
+      "slides_en": [
+        "Let the dough rest",
+        "Cold filling, or the dough tears",
+        "Seal the edge fully",
+        "Any shape works as long as it holds",
+        "Boil and stay close to the pot"
+      ],
+      "illustration": "illustrated step-by-step dumpling folding, hands and dough, warm tones, no text labels",
+      "illustration_en": "dumpling folding steps, illustration"
+    },
+    {
+      "id": "RK-C05",
+      "kind": "carousel",
+      "topic": "cat_rules",
+      "hook_ru": "Правила этого кота",
+      "body_ru": "Он не вредный. У него просто очень понятная система.",
+      "cta_ru": "Согласен? Поставь плюс",
+      "hook_en": "The rules of this cat",
+      "body_en": "He is not difficult. He simply has a very clear system.",
+      "cta_en": "Agree? Drop a plus",
+      "slides_ru": [
+        "Спать — в самом тёплом месте",
+        "Есть — когда все едят",
+        "Сидеть — на ноутбуке",
+        "Игнорировать — по настроению",
+        "Любить — одного человека",
+        "Всё вышеперечисленное — обсуждать нельзя"
+      ],
+      "slides_en": [
+        "Sleep in the warmest spot",
+        "Eat when everyone eats",
+        "Sit on the laptop",
+        "Ignore on a whim",
+        "Love exactly one person",
+        "None of the above is negotiable"
+      ],
+      "illustration": "ginger cat on a laptop keyboard, illustrated cartoon, warm palette, not a photo",
+      "illustration_en": "cat on a laptop, cartoon"
+    },
+    {
+      "id": "RK-C06",
+      "kind": "carousel",
+      "topic": "soup_guide",
+      "hook_ru": "Три супа, которые стоит знать",
+      "body_ru": "Короткий гид без названий блюд из меню: как устроены супы в русской кухне.",
+      "cta_ru": "Сохрани, чтобы не забыть",
+      "hook_en": "Three soups worth knowing",
+      "body_en": "A short guide without menu names: how soups work in Russian cooking.",
+      "cta_en": "Save this so you do not forget",
+      "slides_ru": [
+        "Щи — капуста и терпение",
+        "Борщ — свёкла и цвет",
+        "Рассольник — солёность и сытость",
+        "Все три лучше на следующий день",
+        "Подают с хлебом и сметаной"
+      ],
+      "slides_en": [
+        "Shchi is cabbage and patience",
+        "Borscht is beetroot and colour",
+        "Rassolnik is saltiness and comfort",
+        "All three are better the next day",
+        "Served with bread and sour cream"
+      ],
+      "illustration": "three illustrated bowls of soup in a row, red, green and golden, warm tones, no text",
+      "illustration_en": "three soup bowls, illustration"
+    },
+    {
+      "id": "RK-C07",
+      "kind": "carousel",
+      "topic": "khao_lak_morning",
+      "hook_ru": "Утро в тёплом месте",
+      "body_ru": "Не про расписание, а про ощущение: свет, тишина и запах теста.",
+      "cta_ru": "Доброе утро, подпишись",
+      "hook_en": "Morning in a warm place",
+      "body_en": "Not about a schedule, but a feeling: light, quiet, and the smell of dough.",
+      "cta_en": "Good morning, follow along",
+      "slides_ru": [
+        "Свет ещё мягкий",
+        "Улица просыпается медленно",
+        "Кот уже на посту",
+        "Пахнет тестом",
+        "Лучшее время для тишины"
+      ],
+      "slides_en": [
+        "The light is still soft",
+        "The street wakes slowly",
+        "The cat is already on duty",
+        "It smells of dough",
+        "The best time for quiet"
+      ],
+      "illustration": "soft morning light through illustrated window, warm cream and terracotta, ginger cat silhouette, not a photo",
+      "illustration_en": "morning light and cat, illustration"
+    }
+  ]
+}

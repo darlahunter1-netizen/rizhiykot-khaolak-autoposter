@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" width="1080" height="1920">
+  <!-- Rizhiy Kot mascot. Pure vector: no external fonts, no images, no network.
+       Used as the safe fallback when an illustration model is unavailable. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F5E6D3"/>
+      <stop offset="55%" stop-color="#E8CDB0"/>
+      <stop offset="100%" stop-color="#C97B4A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#FFF6EA" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#FFF6EA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E08A3C"/>
+      <stop offset="100%" stop-color="#B7652A"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1080" height="1920" fill="url(#bg)"/>
+  <rect width="1080" height="1920" fill="url(#glow)"/>
+
+  <!-- soft shape behind the cat, keeps the composition anchored -->
+  <ellipse cx="540" cy="1180" rx="430" ry="430" fill="#7A4526" opacity="0.10"/>
+
+  <!-- body -->
+  <ellipse cx="540" cy="1330" rx="300" ry="330" fill="url(#fur)"/>
+  <ellipse cx="540" cy="1390" rx="180" ry="240" fill="#F3D9BC" opacity="0.85"/>
+
+  <!-- tail -->
+  <path d="M820 1420 C 990 1400, 1010 1220, 900 1150 C 980 1220, 930 1330, 820 1340 Z"
+        fill="#C9762F"/>
+
+  <!-- head -->
+  <ellipse cx="540" cy="900" rx="330" ry="290" fill="url(#fur)"/>
+
+  <!-- ears -->
+  <path d="M290 740 L 250 480 L 470 640 Z" fill="#C9762F"/>
+  <path d="M300 705 L 285 560 L 420 650 Z" fill="#E9A276"/>
+  <path d="M790 740 L 830 480 L 610 640 Z" fill="#C9762F"/>
+  <path d="M780 705 L 795 560 L 660 650 Z" fill="#E9A276"/>
+
+  <!-- muzzle -->
+  <ellipse cx="540" cy="980" rx="215" ry="160" fill="#F6E0C6"/>
+
+  <!-- cheeks -->
+  <circle cx="360" cy="960" r="42" fill="#E48B6A" opacity="0.35"/>
+  <circle cx="720" cy="960" r="42" fill="#E48B6A" opacity="0.35"/>
+
+  <!-- eyes -->
+  <ellipse cx="430" cy="880" rx="62" ry="70" fill="#2E1A10"/>
+  <ellipse cx="650" cy="880" rx="62" ry="70" fill="#2E1A10"/>
+  <circle cx="452" cy="858" r="19" fill="#FFFFFF" opacity="0.9"/>
+  <circle cx="672" cy="858" r="19" fill="#FFFFFF" opacity="0.9"/>
+  <circle cx="410" cy="905" r="9" fill="#FFFFFF" opacity="0.55"/>
+  <circle cx="630" cy="905" r="9" fill="#FFFFFF" opacity="0.55"/>
+
+  <!-- nose and mouth -->
+  <path d="M540 940 L 512 972 L 568 972 Z" fill="#B4614F"/>
+  <path d="M540 978 C 522 1010, 492 1012, 476 996" fill="none" stroke="#8C4A34" stroke-width="10" stroke-linecap="round"/>
+  <path d="M540 978 C 558 1010, 588 1012, 604 996" fill="none" stroke="#8C4A34" stroke-width="10" stroke-linecap="round"/>
+
+  <!-- whiskers -->
+  <g stroke="#FFF4E4" stroke-width="7" stroke-linecap="round" opacity="0.9">
+    <path d="M470 975 L 300 940"/>
+    <path d="M470 1000 L 300 1010"/>
+    <path d="M610 975 L 780 940"/>
+    <path d="M610 1000 L 780 1010"/>
+  </g>
+
+  <!-- stripes -->
+  <g fill="#A85A24" opacity="0.55">
+    <path d="M470 620 q 70 -40 140 0 q -70 30 -140 0 Z"/>
+    <path d="M330 760 q 60 -30 120 0 q -60 26 -120 0 Z"/>
+    <path d="M630 760 q 60 -30 120 0 q -60 26 -120 0 Z"/>
+  </g>
+
+  <!-- paws -->
+  <ellipse cx="420" cy="1520" rx="120" ry="80" fill="#F3D9BC"/>
+  <ellipse cx="660" cy="1520" rx="120" ry="80" fill="#F3D9BC"/>
+  <g fill="#C9762F" opacity="0.5">
+    <circle cx="390" cy="1520" r="16"/>
+    <circle cx="420" cy="1508" r="16"/>
+    <circle cx="450" cy="1520" r="16"/>
+    <circle cx="630" cy="1520" r="16"/>
+    <circle cx="660" cy="1508" r="16"/>
+    <circle cx="690" cy="1520" r="16"/>
+  </g>
+
+  <!-- vignette keeps the lower third readable for subtitles -->
+  <rect y="1520" width="1080" height="400" fill="#3A1F12" opacity="0.28"/>
+</svg>

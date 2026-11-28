@@ -1,0 +1,309 @@
+"""Offline tests. No network, no Buffer, no publication, no secrets."""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from rizhiykot import buffer as bmod
+from rizhiykot import scenes as smod
+from rizhiykot.config import (
+    Config,
+    ConfigError,
+    LOCAL_TZ,
+    slot_datetimes,
+    upcoming_slots,
+)
+from rizhiykot.state import State
+
+
+class TimezoneTests(unittest.TestCase):
+    def test_uses_iana_zone_not_fixed_offset(self):
+        cfg = Config()
+        self.assertEqual(cfg.timezone_name, "Asia/Bangkok")
+        tz = cfg.tz()
+        self.assertEqual(str(tz), LOCAL_TZ)
+
+    def test_slots_are_noon_and_seven_local(self):
+        tz = Config().tz()
+        day = datetime(2026, 11, 20, 0, 0, tzinfo=timezone.utc)
+        slots = slot_datetimes(day, tz)
+        self.assertEqual([s["slot"] for s in slots], ["reel", "carousel"])
+        self.assertEqual(slots[0]["local"].hour, 12)
+        self.assertEqual(slots[1]["local"].hour, 19)
+        self.assertEqual(slots[0]["due_at"], "2026-11-20T05:00:00Z")
+        self.assertEqual(slots[1]["due_at"], "2026-11-20T12:00:00Z")
+
+    def test_past_slots_are_never_returned(self):
+        tz = Config().tz()
+        # 21:00 local: both of today's slots have passed.
+        now = datetime(2026, 11, 20, 14, 0, tzinfo=timezone.utc)
+        slots = upcoming_slots(tz, now)
+        for slot in slots:
+            self.assertGreater(slot["utc"], now)
+        self.assertEqual(slots[0]["local"].day, 21)
+
+    def test_morning_run_sees_both_slots_of_the_same_day(self):
+        tz = Config().tz()
+        now = datetime(2026, 11, 20, 0, 30, tzinfo=timezone.utc)   # 07:30 local
+        slots = upcoming_slots(tz, now)
+        self.assertEqual(slots[0]["local"].day, 20)
+        self.assertEqual(len([s for s in slots if s["local"].day == 20]), 2)
+
+
+class IsolationTests(unittest.TestCase):
+    def test_foreign_secrets_abort_the_run(self):
+        cfg = Config()
+        with patch.dict(os.environ, {"BUFFER_API_KEY_DATEFLOW": "x"}, clear=False):
+            with self.assertRaises(ConfigError) as ctx:
+                cfg.check_isolation()
+        self.assertIn("isolation", str(ctx.exception).lower())
+
+    def test_clean_environment_passes(self):
+        cfg = Config()
+        with patch.dict(os.environ, {}, clear=True):
+            cfg.check_isolation()
+
+    def test_publish_requires_all_three_buffer_values(self):
+        cfg = Config(buffer_key="k", buffer_org_id="", buffer_channel_id="")
+        with self.assertRaises(ConfigError) as ctx:
+            cfg.require_publish()
+        self.assertIn("RIZHIYKOT_BUFFER_ORG_ID", str(ctx.exception))
+
+    def test_no_default_channel_is_ever_used(self):
+        cfg = Config(buffer_key="k", buffer_org_id="o", buffer_channel_id="default")
+        with self.assertRaises(ConfigError):
+            cfg.require_publish()
+
+    def test_redact_hides_secrets(self):
+        cfg = Config(buffer_key="supersecret", telegram_token="tok", github_token="gh")
+        text = cfg.redact()
+        self.assertNotIn("supersecret", text)
+        self.assertNotIn("tok", text.split("telegram_token=")[1][:5])
+        self.assertIn("<set>", text)
+
+
+class SceneTests(unittest.TestCase):
+    def setUp(self):
+        self.scenes = smod.load_scenes()
+
+    def test_bank_is_complete_and_valid(self):
+        self.assertEqual(len(self.scenes), 14)
+        for scene_id, ok, why in smod.validate_all(self.scenes):
+            self.assertTrue(ok, f"{scene_id}: {why}")
+
+    def test_seven_reels_and_seven_carousels(self):
+        self.assertEqual(sum(1 for s in self.scenes if s.kind == "reel"), 7)
+        self.assertEqual(sum(1 for s in self.scenes if s.kind == "carousel"), 7)
+
+    def test_reels_fit_the_duration_window(self):
+        for scene in self.scenes:
+            if scene.kind != "reel":
+                continue
+            seconds = scene.estimated_seconds()
+            self.assertGreaterEqual(seconds, smod.MIN_SECONDS, scene.id)
+            self.assertLessEqual(seconds, smod.MAX_SECONDS, scene.id)
+
+    def test_captions_are_bilingual_and_disclose_ai(self):
+        for scene in self.scenes:
+            caption = scene.caption()
+            self.assertIn("AI illustration", caption)
+            self.assertIn("———", caption)
+            self.assertRegex(caption, r"[А-Яа-я]")
+            self.assertRegex(caption, r"[A-Za-z]")
+
+    def test_price_claim_is_rejected(self):
+        scene = smod.Scene(
+            id="X1", kind="reel", topic="t",
+            hook_ru="Цена 100 бат",
+            body_ru=("Это длинное тело нужно только для того, чтобы длина озвучки заведомо превысила пятнадцать секунд и проверка остановилась именно на смысловом правиле, а не на хронометраже, который к этому тесту отношения не имеет совершенно никакого. "
+                     "Цена указана здесь специально, чтобы сработала проверка."),
+            cta_ru="Подпишись", hook_en="h", body_en="b", cta_en="c", illustration="i",
+        )
+        ok, why = smod.validate_scene(scene)
+        self.assertFalse(ok)
+        self.assertIn("unconfirmed shop claim", why)
+
+    def test_stock_claim_is_rejected(self):
+        scene = smod.Scene(
+            id="X2", kind="reel", topic="t",
+            hook_ru="Всё в наличии",
+            body_ru=("Это длинное тело нужно только для того, чтобы длина озвучки заведомо превысила пятнадцать секунд и проверка остановилась именно на смысловом правиле, а не на хронометраже, который к этому тесту отношения не имеет совершенно никакого. "
+                     "А ещё всё в наличии, хотя подтверждения не было."),
+            cta_ru="Подпишись", hook_en="h", body_en="b", cta_en="c", illustration="i",
+        )
+        ok, why = smod.validate_scene(scene)
+        self.assertFalse(ok)
+        self.assertIn("unconfirmed shop claim", why)
+
+    def test_missing_english_is_rejected(self):
+        scene = smod.Scene(
+            id="X3", kind="carousel", topic="t",
+            hook_ru="Заголовок", body_ru="Тело", cta_ru="CTA",
+            hook_en="", body_en="b", cta_en="c", illustration="i",
+            slides_ru=["1", "2", "3", "4", "5"], slides_en=["1", "2", "3", "4", "5"],
+        )
+        ok, why = smod.validate_scene(scene)
+        self.assertFalse(ok)
+        self.assertIn("both languages", why)
+
+    def test_carousel_slide_count_is_enforced(self):
+        scene = smod.Scene(
+            id="X4", kind="carousel", topic="t",
+            hook_ru="Заголовок", body_ru="Тело", cta_ru="CTA",
+            hook_en="h", body_en="b", cta_en="c", illustration="i",
+            slides_ru=["1", "2"], slides_en=["1", "2"],
+        )
+        ok, why = smod.validate_scene(scene)
+        self.assertFalse(ok)
+        self.assertIn("5-7 slides", why)
+
+    def test_choice_is_deterministic(self):
+        first = smod.choose_for_slot(self.scenes, "reel", set(), day_index=5)
+        second = smod.choose_for_slot(self.scenes, "reel", set(), day_index=5)
+        self.assertEqual(first.id, second.id)
+
+    def test_no_repeat_until_the_pool_cycles(self):
+        used: set[str] = set()
+        picked = []
+        for day in range(7):
+            scene = smod.choose_for_slot(self.scenes, "reel", used, day_index=day)
+            used.add(scene.id)
+            picked.append(scene.id)
+        self.assertEqual(len(set(picked)), 7)
+
+
+class BufferPayloadTests(unittest.TestCase):
+    def test_carousel_is_multiple_images_in_one_post(self):
+        assets = [bmod.image_asset(f"https://x/{i}.png") for i in range(6)]
+        payload = bmod.build_payload("ch", "text", "2026-11-20T05:00:00Z", "carousel", assets)
+        bmod.validate_payload(payload)
+        self.assertEqual(len(payload["assets"]), 6)
+        self.assertEqual(payload["metadata"]["instagram"]["type"], "carousel")
+        self.assertTrue(payload["aiAssisted"])
+        self.assertEqual(payload["mode"], "customScheduled")
+
+    def test_reel_requires_exactly_one_video(self):
+        with self.assertRaises(bmod.BufferError):
+            bmod.build_payload("ch", "t", "2026-11-20T05:00:00Z", "reel",
+                               [bmod.image_asset("https://x/a.png")])
+
+    def test_carousel_needs_at_least_two_slides(self):
+        with self.assertRaises(bmod.BufferError):
+            bmod.build_payload("ch", "t", "2026-11-20T05:00:00Z", "carousel",
+                               [bmod.image_asset("https://x/a.png")])
+
+    def test_carousel_rejects_video_assets(self):
+        with self.assertRaises(bmod.BufferError):
+            bmod.build_payload("ch", "t", "2026-11-20T05:00:00Z", "carousel",
+                               [bmod.image_asset("https://x/a.png"),
+                                bmod.video_asset("https://x/b.mp4")])
+
+    def test_non_https_asset_is_rejected(self):
+        payload = bmod.build_payload("ch", "t", "2026-11-20T05:00:00Z", "reel",
+                                     [bmod.video_asset("http://x/b.mp4")])
+        with self.assertRaises(bmod.BufferError):
+            bmod.validate_payload(payload)
+
+    def test_due_at_must_be_utc_z(self):
+        payload = bmod.build_payload("ch", "t", "2026-11-20T05:00:00+07:00", "reel",
+                                     [bmod.video_asset("https://x/b.mp4")])
+        with self.assertRaises(bmod.BufferError):
+            bmod.validate_payload(payload)
+
+
+class BufferQueueTests(unittest.TestCase):
+    def posts(self):
+        return bmod.parse_posts({
+            "items": [
+                {"id": "1", "status": "scheduled", "dueAt": "2026-11-20T05:00:00Z", "channelId": "ch"},
+                {"id": "2", "status": "sent", "dueAt": "2026-11-19T12:00:00Z", "channelId": "ch"},
+                {"id": "3", "status": "error", "dueAt": "2026-11-20T12:00:00Z", "channelId": "ch"},
+            ]
+        })
+
+    def test_occupied_slot_is_detected(self):
+        self.assertTrue(bmod.slot_is_taken(self.posts(), "2026-11-20T05:00:00Z", "ch"))
+
+    def test_free_slot_is_free(self):
+        self.assertFalse(bmod.slot_is_taken(self.posts(), "2026-11-21T05:00:00Z", "ch"))
+
+    def test_failed_post_does_not_block_a_slot(self):
+        self.assertFalse(bmod.slot_is_taken(self.posts(), "2026-11-20T12:00:00Z", "ch"))
+
+    def test_other_channel_does_not_block(self):
+        self.assertFalse(bmod.slot_is_taken(self.posts(), "2026-11-20T05:00:00Z", "other"))
+
+    def test_offset_format_is_understood(self):
+        self.assertTrue(bmod.slot_is_taken(self.posts(), "2026-11-20T12:00:00+07:00", "ch"))
+
+    def test_graphql_shape_is_understood(self):
+        posts = bmod.parse_posts({"edges": [{"node": {"id": "9", "status": "buffer",
+                                                       "due_at": "2026-11-20T05:00:00Z",
+                                                       "channel_id": "ch"}}]})
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(bmod.slot_is_taken(posts, "2026-11-20T05:00:00Z", "ch"))
+
+    def test_garbage_does_not_look_like_an_empty_queue(self):
+        self.assertEqual(bmod.parse_posts({}), [])
+        self.assertEqual(bmod.parse_posts(None), [])
+
+
+class StateTests(unittest.TestCase):
+    def test_scene_choice_survives_a_reload(self):
+        path = pathlib.Path(tempfile.mkdtemp()) / "state.json"
+        state = State(path)
+        state.remember_scene("2026-11-20", "reel", "RK-R03")
+        state.save()
+        again = State(path)
+        self.assertEqual(again.scene_for("2026-11-20", "reel"), "RK-R03")
+
+    def test_used_ids_accumulate(self):
+        state = State(pathlib.Path(tempfile.mkdtemp()) / "s.json")
+        state.remember_scene("2026-11-20", "reel", "RK-R01")
+        state.remember_scene("2026-11-21", "reel", "RK-R02")
+        self.assertEqual(state.used_ids(), {"RK-R01", "RK-R02"})
+
+
+class RepositoryTests(unittest.TestCase):
+    def test_readme_has_no_secret_values(self):
+        readme = ROOT / "README.md"
+        self.assertTrue(readme.exists(), "README.md must exist")
+        text = readme.read_text(encoding="utf-8")
+        for marker in ("ghp_", "AIza", "Bearer ", "xoxb-"):
+            self.assertNotIn(marker, text)
+
+    def test_workflow_dispatch_defaults_to_dry_run(self):
+        import yaml
+
+        data = yaml.safe_load((ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8"))
+        inputs = data[True]["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["mode"]["default"], "dry-run")
+        self.assertEqual(inputs["confirm"]["default"], "")
+
+    def test_workflow_uses_prefixed_secrets_only(self):
+        text = (ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8")
+        self.assertIn("secrets.RIZHIYKOT_BUFFER_API_KEY", text)
+        self.assertNotIn("secrets.BUFFER_API_KEY", text)
+        self.assertNotIn("DATEFLOW", text.upper())
+
+    def test_catalog_template_exists_and_is_empty(self):
+        data = json.loads((ROOT / "content/catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["products"], [])
+        fields = json.dumps(data["fields"], ensure_ascii=False).lower()
+        self.assertIn("confirmed_by", fields)
+        self.assertIn("confirmed_at", fields)
+        self.assertIn("price_thb", fields)
+        self.assertIn("available", fields)
+
+
+if __name__ == "__main__":
+    unittest.main()
