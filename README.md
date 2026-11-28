@@ -202,7 +202,8 @@ gh variable set RIZHIYKOT_SCHEDULE_ARMED --body yes \
 
 ```bash
 python -m rizhiykot.cli validate   # проверить банк сценариев
-python -m rizhiykot.cli plan       # что и когда уйдёт
+python -m rizhiykot.cli plan       # что и когда уйдёт (нужен конфиг)
+python -m rizhiykot.cli plan-only  # то же, но вообще без ключей
 python -m rizhiykot.cli publish    # dry run, ничего не отправляет
 python -m unittest discover -s tests
 ```

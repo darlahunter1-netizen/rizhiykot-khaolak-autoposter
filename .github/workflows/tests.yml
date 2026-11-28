@@ -38,7 +38,7 @@ jobs:
       - name: Dry-run the planner
         env:
           RIZHIYKOT_TIMEZONE: Asia/Bangkok
-        run: python -m rizhiykot.cli publish
+        run: python -m rizhiykot.cli plan-only
 
       - name: Confirm no secrets are committed
         run: |

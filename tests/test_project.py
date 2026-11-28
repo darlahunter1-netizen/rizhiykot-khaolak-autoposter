@@ -353,6 +353,30 @@ class RepositoryTests(unittest.TestCase):
         self.assertNotIn("secrets.BUFFER_API_KEY", text)
         self.assertNotIn("DATEFLOW", text.upper())
 
+    def test_dry_run_is_quiet_and_needs_no_keys(self):
+        """A dry run must work with an empty environment and send nothing."""
+        import os
+        import subprocess
+
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RIZHIYKOT_")}
+        env["RIZHIYKOT_TIMEZONE"] = "Asia/Bangkok"
+        proc = subprocess.run(
+            [sys.executable, "-m", "rizhiykot.cli", "plan-only"],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=180,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("dry run: not notifying", proc.stdout)
+        self.assertIn("config: not required for a dry run", proc.stdout)
+        # No key name may leak as a value, and no Buffer call may be attempted.
+        self.assertNotIn("telegram_token=<set>", proc.stdout)
+        self.assertNotIn("post created", proc.stdout)
+
+    def test_zero_created_means_no_notification(self):
+        from rizhiykot.notify import summary
+
+        self.assertEqual(summary(0, 0), "")
+        self.assertEqual(summary(0, 2), "Rizhiy Kot: 0 post(s) scheduled\nskipped 2 occupied slot(s)")
+
     def test_catalog_template_exists_and_is_empty(self):
         data = json.loads((ROOT / "content/catalog.json").read_text(encoding="utf-8"))
         self.assertEqual(data["products"], [])

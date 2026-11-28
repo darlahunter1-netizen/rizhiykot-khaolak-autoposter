@@ -39,10 +39,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      # The default GITHUB_TOKEN is enough to read the repo, which is all a dry
+      # run needs. The workflow only switches to the media-upload token in the
+      # last step, and that step is skipped when the token is absent.
       - name: Check out
         uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.RIZHIYKOT_GITHUB_TOKEN }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -100,7 +101,7 @@ jobs:
       - name: Show what would be published
         run: |
           echo "mode: ${{ steps.mode.outputs.mode }}"
-          python -m rizhiykot.cli plan
+          python -m rizhiykot.cli plan-only
 
       - name: Publish or dry run
         env:

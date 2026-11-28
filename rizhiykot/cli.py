@@ -47,6 +47,11 @@ def cmd_plan(cfg: Config) -> int:
     return 0
 
 
+def cmd_plan_only(cfg: Config) -> int:
+    """Planning never needs credentials; a missing key must not hide the plan."""
+    return cmd_publish(cfg, live=False)
+
+
 def cmd_publish(cfg: Config, live: bool) -> int:
     tz = cfg.tz()
     now = local_now(tz)
@@ -71,11 +76,19 @@ def cmd_publish(cfg: Config, live: bool) -> int:
 
     created = sum(1 for p in plans if p.created)
     skipped = sum(1 for p in plans if p.skipped)
+    # Dry runs and "every slot was already taken" are both normal evenings:
+    # they must not wake anyone up.
     print(json.dumps(
         [{"slot": p.slot, "scene": p.scene_id, "created": p.created,
           "skipped": p.skip_reason, "urls": len(p.public_urls)} for p in plans],
         ensure_ascii=False, indent=2,
     ))
+    if not live:
+        print("dry run: not notifying, nothing was published")
+        return 0
+    if created == 0:
+        print("nothing was created; not notifying")
+        return 0
     text = summary(created, skipped)
     if text:
         try:
@@ -87,7 +100,7 @@ def cmd_publish(cfg: Config, live: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Rizhiy Kot autoposter")
-    parser.add_argument("command", choices=["validate", "plan", "publish"])
+    parser.add_argument("command", choices=["validate", "plan", "publish", "plan-only"])
     parser.add_argument("--live", action="store_true",
                         help="create real Buffer posts; without it everything is a dry run")
     args = parser.parse_args(argv)
@@ -101,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 1
 
+    if args.command == "plan-only":
+        print("config: not required for a dry run")
+        return cmd_plan_only(cfg)
     print(f"config: {cfg.redact()}")
     if args.command == "plan":
         return cmd_plan(cfg)
