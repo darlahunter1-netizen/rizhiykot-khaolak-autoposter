@@ -79,6 +79,27 @@ mode: dry run
    Instagram. Её запускают только с явного согласия владельца магазина.
 
 Затем: Run workflow → `mode: publish` → `confirm: PUBLISH`.
+Но пока включён замок расписания (см. ниже), этот запуск тоже останется dry run.
+
+### Замок расписания
+
+У job `publish` в `daily.yml` стоит условие
+`if: ${{ vars.RIZHIYKOT_SCHEDULE_ARMED == 'yes' }}`, а шаг выбора режима
+проверяет ту же переменную повторно. Пока переменная репозитория
+`RIZHIYKOT_SCHEDULE_ARMED` не равна `yes`, job вообще не стартует: ни cron, ни
+ручной запуск не создают реальных постов. Это защита от случайного эфира, пока
+канал не подтверждён.
+
+Порядок снятия — строго после проверок из раздела 4:
+
+1. Settings → Secrets and variables → Actions → Variables → New repository
+   variable: `RIZHIYKOT_SCHEDULE_ARMED` = `yes`;
+2. удалить строку `if:` у job `publish` в `.github/workflows/daily.yml`,
+   закоммитить и запушить (без force-push);
+3. прогнать один ручной `publish` + `PUBLISH` и глазами проверить очередь
+   Buffer, а не только лог.
+
+Вернуть замок = удалить переменную или поставить ей любое другое значение.
 
 ---
 

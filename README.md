@@ -167,12 +167,32 @@ MPT добавляет поверх: русскую озвучку `ru-RU-Dmitry
 
 | Событие | Поведение |
 |---|---|
-| `schedule` | production: реальные посты |
+| `schedule` | production: реальные посты — **только если снят замок** (ниже) |
 | `workflow_dispatch`, mode=dry-run | ничего не публикует |
-| `workflow_dispatch`, mode=publish, confirm=PUBLISH | реальная ручная публикация |
+| `workflow_dispatch`, mode=publish, confirm=PUBLISH | реальная ручная публикация — тоже только без замка |
+
+### Замок расписания
+
+В репозитории включён предохранитель: переменная
+`RIZHIYKOT_SCHEDULE_ARMED` (Settings → Variables, не Secrets). Пока она не равна
+строке `yes`, **любой** запуск — и по расписанию, и ручной — работает как
+dry run: ничего не попадает в Buffer, даже если все секреты уже прописаны.
+В самом workflow на job `publish` стоит условие
+`if: ${{ vars.RIZHIYKOT_SCHEDULE_ARMED == 'yes' }}`, а шаг выбора режима
+проверяет ту же переменную второй раз. Пока замок закрыт, запуск даже не
+начинается: в Actions он выглядит как `skipped`, а не как dry run.
+
+Снять замок, когда канал подтверждён и есть разрешение на эфир:
+
+```bash
+# 1. переменная репозитория
+gh variable set RIZHIYKOT_SCHEDULE_ARMED --body yes \
+  --repo darlahunter1-netizen/rizhiykot-khaolak-autoposter
+# 2. удалить строку `if:` у job `publish` в daily.yml и закоммитить
+```
 
 Сейчас живая публикация **не проверялась**: для неё нужны подтверждённый
-канал Buffer и явное разрешение владельца.
+канал Buffer, замок снят и явное разрешение владельца.
 
 ---
 

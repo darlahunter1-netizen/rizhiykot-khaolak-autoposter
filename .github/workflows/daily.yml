@@ -33,6 +33,11 @@ concurrency:
 jobs:
   publish:
     name: prepare and schedule
+    # Safety switch. While the repository variable RIZHIYKOT_SCHEDULE_ARMED is
+    # not "yes" the whole job is skipped: no cron, no manual run, no post.
+    # The mode step below checks the same variable a second time, so deleting
+    # one check alone cannot arm production by accident.
+    if: ${{ vars.RIZHIYKOT_SCHEDULE_ARMED == 'yes' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -71,9 +76,17 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_CONFIRM: ${{ inputs.confirm }}
+          ARMED: ${{ vars.RIZHIYKOT_SCHEDULE_ARMED }}
         run: |
-          # A scheduled run is production. A manual run is a dry run unless the
-          # operator both picks publish and types PUBLISH.
+          # Two locks guard a real publish:
+          #   1. the repo variable RIZHIYKOT_SCHEDULE_ARMED must be exactly "yes";
+          #   2. a scheduled run is production, a manual run needs publish + PUBLISH.
+          # Without lock 1 everything is a dry run, whatever the cron or inputs say.
+          if [ "$ARMED" != "yes" ]; then
+            echo "live=false" >> "$GITHUB_OUTPUT"
+            echo "mode=dry run (lock: RIZHIYKOT_SCHEDULE_ARMED is not 'yes')" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$EVENT" = "schedule" ]; then
             echo "live=true" >> "$GITHUB_OUTPUT"
             echo "mode=scheduled production" >> "$GITHUB_OUTPUT"

@@ -289,6 +289,27 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(inputs["mode"]["default"], "dry-run")
         self.assertEqual(inputs["confirm"]["default"], "")
 
+    def test_schedule_is_locked_until_armed(self):
+        """The crons must stay inert until the owner arms them on purpose."""
+        import yaml
+
+        path = ROOT / ".github/workflows/daily.yml"
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        # GitHub has no workflow-level `if:`; the lock lives on the job.
+        self.assertNotIn("if", data)
+        job_if = str(data["jobs"]["publish"].get("if"))
+        self.assertIn("RIZHIYKOT_SCHEDULE_ARMED", job_if)
+        self.assertIn("'yes'", job_if)
+        text = path.read_text(encoding="utf-8")
+        # The mode step must check the same switch again, so deleting the job
+        # level `if:` alone cannot silently arm production.
+        decide = text.split("Decide the mode", 1)[1].split("Show what would be published", 1)[0]
+        self.assertIn('ARMED: ${{ vars.RIZHIYKOT_SCHEDULE_ARMED }}', decide)
+        self.assertIn('if [ "$ARMED" != "yes" ]', decide)
+        # And the lock must be documented, not a hidden trap.
+        setup = (ROOT / "SETUP.md").read_text(encoding="utf-8")
+        self.assertIn("RIZHIYKOT_SCHEDULE_ARMED", setup)
+
     def test_workflow_uses_prefixed_secrets_only(self):
         text = (ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8")
         self.assertIn("secrets.RIZHIYKOT_BUFFER_API_KEY", text)
