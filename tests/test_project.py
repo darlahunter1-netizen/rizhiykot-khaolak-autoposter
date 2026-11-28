@@ -353,6 +353,33 @@ class RepositoryTests(unittest.TestCase):
         self.assertNotIn("secrets.BUFFER_API_KEY", text)
         self.assertNotIn("DATEFLOW", text.upper())
 
+    def test_own_prefix_never_counts_as_foreign(self):
+        """The isolation guard must not fire on our own optional secrets.
+
+        A regression here blocked every production run: RIZHIYKOT_GEMINI_API_KEY
+        was matched by the generic GEMINI marker.
+        """
+        from rizhiykot.config import Config, ConfigError
+
+        own = {
+            "RIZHIYKOT_GEMINI_API_KEY": "x",
+            "RIZHIYKOT_BUFFER_API_KEY": "x",
+            "RIZHIYKOT_TELEGRAM_BOT_TOKEN": "x",
+        }
+        with patch.dict(os.environ, own, clear=False):
+            Config.from_env().check_isolation()  # must not raise
+
+        # A bare GEMINI_API_KEY is not a fingerprint of the other project, and
+        # this code only ever reads the prefixed name, so it is not foreign.
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "x"}, clear=False):
+            Config.from_env().check_isolation()
+
+        # Bare BUFFER_API_KEY is what the old project used - that is the danger.
+        for foreign in ("DATEFLOW_BUFFER_API_KEY", "BUFFER_API_KEY"):
+            with patch.dict(os.environ, {foreign: "x"}, clear=False):
+                with self.assertRaises(ConfigError, msg=foreign):
+                    Config.from_env().check_isolation()
+
     def test_dry_run_is_quiet_and_needs_no_keys(self):
         """A dry run must work with an empty environment and send nothing."""
         import os

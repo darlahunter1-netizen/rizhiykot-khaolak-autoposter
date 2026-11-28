@@ -24,8 +24,11 @@ SLOTS = (
     {"name": "carousel", "hour": 19, "minute": 0, "kind": "carousel"},
 )
 
-# Names that must never be read by this project.
-FOREIGN_SECRET_MARKERS = ("DATEFLOW", "BUFFER_" + "API_KEY_DF", "GEMINI")
+# Fingerprints of the *other* project. Matched only against variable names that
+# do not start with our own prefix, so our optional RIZHIYKOT_GEMINI_API_KEY is
+# never mistaken for a foreign secret (that bug blocked every production run).
+FOREIGN_SECRET_MARKERS = ("DATEFLOW", "BUFFER_" + "API_KEY_DF", "BUFFER_API_KEY")
+OWN_PREFIX = "RIZHIYKOT_"
 
 REQUIRED_FOR_PUBLISH = (
     "RIZHIYKOT_BUFFER_API_KEY",
@@ -111,7 +114,11 @@ class Config:
 
     def check_isolation(self) -> None:
         """Refuse to run if this process can see a DateFlow-style secret."""
-        leaked = [k for k in os.environ if any(m in k.upper() for m in FOREIGN_SECRET_MARKERS)]
+        leaked = [
+            k for k in os.environ
+            if not k.upper().startswith(OWN_PREFIX)
+            and any(m in k.upper() for m in FOREIGN_SECRET_MARKERS)
+        ]
         if leaked:
             raise ConfigError(
                 "isolation check failed: the environment contains non-Rizhiy Kot "
