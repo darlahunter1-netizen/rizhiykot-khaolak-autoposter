@@ -166,7 +166,11 @@ def build_cta(background: Path, text: str, handle: str, out: Path) -> Slide:
         y += line_height
 
     handle_font = _font(54)
-    draw.text((MARGIN, HEIGHT - MARGIN - 120), handle, font=handle_font, fill=TERRACOTTA)
+    # Terracotta on a light illustration was barely legible; the handle is the
+    # one thing that must stay readable, so it gets cream plus a dark outline.
+    handle_y = HEIGHT - MARGIN - 120
+    draw.text((MARGIN, handle_y), handle, font=handle_font, fill=CREAM,
+              stroke_width=3, stroke_fill=COVER_COLOR)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out, "PNG")
