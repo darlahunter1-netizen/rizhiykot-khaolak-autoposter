@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import buffer as buffer_mod
-from . import illustrations, render, scenes as scenes_mod
+from . import illustrations, render as render_mod, scenes as scenes_mod
 from .config import Config, ConfigError
 from .state import State
 
@@ -105,7 +105,7 @@ def build_media(cfg: Config, scene: scenes_mod.Scene, work: Path) -> tuple[list[
         _log(f"  slides: {len(slides)}")
         return [s.path for s in slides], image.source
 
-    reel = render.render_reel(
+    reel = render_mod.render_reel(
         script=scene.voiceover(),
         illustration=image.path,
         terms=scene.terms,
@@ -184,7 +184,13 @@ def schedule_day(
             _log("    dry run: media is not generated and nothing is sent")
             continue
 
-        media, source = build_media(cfg, scene, work / scene.id)
+        try:
+            media, source = build_media(cfg, scene, work / scene.id)
+        except render_mod.RenderError as exc:
+            # A render failure must fail the run loudly: the slot stays empty
+            # (never backfilled) and somebody is told, instead of a broken Reel
+            # sitting in the queue.
+            raise PublishError(f"{scene.id}: {exc}") from exc
         if not media:
             raise PublishError(f"{scene.id}: no media was produced")
         plan.media = media

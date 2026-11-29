@@ -105,7 +105,10 @@ def _scrim(canvas: "Image.Image", top: float, bottom: float) -> "Image.Image":
     band_top, band_bottom = int(HEIGHT * top), int(HEIGHT * bottom)
     for y in range(band_top, min(band_bottom, HEIGHT)):
         progress = (y - band_top) / max(1, band_bottom - band_top)
-        alpha = int(210 * (1 - abs(progress - 0.5) * 0.9))
+        # 210 was so opaque that the illustration disappeared behind a grey
+        # wall; 132 still guarantees contrast for cream text on any artwork
+        # while leaving the picture recognisable.
+        alpha = int(132 * (1 - abs(progress - 0.5) * 0.85))
         draw.line([(0, y), (WIDTH, y)], fill=(43, 26, 18, alpha))
     return Image.alpha_composite(canvas.convert("RGBA"), overlay).convert("RGB")
 
@@ -198,19 +201,23 @@ def build_carousel(
     """Cover + body slides + CTA. Text comes from code, never from the model."""
     if Image is None:
         raise CarouselError("Pillow is required to build carousel slides")
-    if not 5 <= len(slides_text) + 1 <= 7:
+    # Instagram allows 2-10 slides. The product rule is 5-7 *including* the
+    # cover and the closing slide, so 3-5 body texts. The counter used to show
+    # "03 / 07" on an 8-slide post because the cover was left out of the total.
+    total = len(slides_text) + 2
+    if not 5 <= total <= 7:
         raise CarouselError(
-            f"a carousel needs 4-6 body slides plus a cover, got {len(slides_text)} body slides"
+            f"a carousel needs 5-7 slides including cover and closing slide; "
+            f"{len(slides_text)} body slides would make {total}"
         )
     out_dir.mkdir(parents=True, exist_ok=True)
-    total = len(slides_text) + 1
     slides = [build_cover(background, title, kicker, out_dir / "slide_01.png")]
     for i, text in enumerate(slides_text, start=2):
         slides.append(
             build_body(background, text, i, total, out_dir / f"slide_{i:02d}.png")
         )
     slides.append(
-        build_cta(background, cta, handle, out_dir / f"slide_{total + 1:02d}.png")
+        build_cta(background, cta, handle, out_dir / f"slide_{total:02d}.png")
     )
     for slide in slides:
         stamp_disclosure(slide.path)

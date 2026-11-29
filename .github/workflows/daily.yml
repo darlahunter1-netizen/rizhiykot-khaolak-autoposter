@@ -98,9 +98,32 @@ jobs:
             https://github.com/harry0703/MoneyPrinterTurbo.git "$MPT_DIR"
           python -m pip install --quiet --disable-pip-version-check -r "$MPT_DIR/requirements.txt"
           mkdir -p "$MPT_DIR/resource/fonts"
-          curl -fsSL -o "$MPT_DIR/resource/fonts/Anton-Regular.ttf" \
-            "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf"
+          # Anton has no Cyrillic: Russian subtitles rendered as empty boxes in a
+          # real render. Montserrat covers the full alphabet.
+          curl -fsSL -o "$MPT_DIR/resource/fonts/Montserrat-ExtraBold.ttf" \
+            "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf"
           test -f "$MPT_DIR/cli.py"
+          python -m pip install --quiet fonttools
+
+      - name: Verify the subtitle font has Cyrillic
+        if: github.event_name == 'schedule' || (inputs.mode == 'publish' && inputs.confirm == 'PUBLISH')
+        env:
+          MPT_DIR: ${{ github.workspace }}/mpt
+        run: |
+          python - <<'CHECK'
+          import os
+          import sys
+          from fontTools.ttLib import TTFont
+
+          path = os.path.join(os.environ["MPT_DIR"], "resource", "fonts",
+                              "Montserrat-ExtraBold.ttf")
+          cmap = TTFont(path).getBestCmap()
+          sample = "В Таиланде рыжий кот"
+          missing = [c for c in sample if c != " " and ord(c) not in cmap]
+          if missing:
+              sys.exit(f"::error::font has no Cyrillic glyphs: {missing}")
+          print("font ok: Cyrillic present")
+          CHECK
 
       - name: Validate the scene bank
         run: python -m rizhiykot.cli validate

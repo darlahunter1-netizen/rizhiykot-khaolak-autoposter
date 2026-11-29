@@ -19,14 +19,31 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 VOICE = "ru-RU-DmitryNeural"      # the "cat voice": calm, low, unhurried
-VOICE_RATE = "1.15"
-FONT = "Anton-Regular.ttf"
-FONT_SIZE = 84
+
+# Measured against the real edge-tts endpoint (Microsoft, free tier):
+#   rate 1.00 -> 151,776 bytes of audio for a full 289-char script, repeatable
+#   rate 1.15 -> NoAudioReceived, every attempt (and 1.10, 1.25 too)
+# Any non-zero rate makes the endpoint answer with an empty stream, which MPT
+# reports as "No audio was received" and the whole Reel fails. A calm delivery
+# is also correct for this character, so the rate stays neutral.
+#
+# MPT wants a *multiplier* here, not a percentage: `--voice-rate` is validated
+# as "a finite number > 0", so "+0%" was rejected before anything rendered.
+VOICE_RATE = "1.0"
+# Anton is a Latin-only face: every Cyrillic glyph renders as a hollow box.
+# Checked with fontTools - 0 of 18 Russian letters exist in the font - so the
+# subtitles of a Russian Reel were unreadable rectangles. Montserrat carries
+# the full Cyrillic set and keeps the same heavy, poster-like look.
+FONT = "Montserrat-ExtraBold.ttf"
+FONT_URL = ("https://github.com/google/fonts/raw/main/ofl/montserrat/"
+            "Montserrat%5Bwght%5D.ttf")
+FONT_SIZE = 78
 SUBTITLE_POSITION = "custom"
 CUSTOM_POSITION = 72.0            # low third, clear of the Instagram UI
 CLIP_DURATION = 6                 # longer than the still, so nothing is chopped
@@ -50,6 +67,11 @@ def _write_config(mpt_dir: Path, pexels_key: str) -> None:
     """Minimal MPT config. Written fresh each run so a stale file cannot leak in."""
     config = f"""\
 [app]
+# Whisper is needed when the voiceover arrives as a file: there is no TTS
+# timeline to build subtitles from, so the text is transcribed from the audio.
+# It also covers the case where edge-tts is down and an alternative voice was
+# used. With edge-tts working normally this is a no-op.
+subtitle_provider = "whisper"
 crlf = "\\n"
 save_dir = ""
 
@@ -146,11 +168,36 @@ def render_reel(
     if dry_run:
         return None
 
-    result = subprocess.run(
-        command, cwd=str(mpt_dir), capture_output=True, text=True, timeout=1800, check=False
-    )
+    # edge-tts (Microsoft's free endpoint) answers an empty stream with
+    # "No audio was received". It is a known, documented outage mode: it can
+    # fail every voice from every machine for hours, then recover on its own.
+    # Measured from this project: a whole evening of silence from the sandbox
+    # AND from GitHub Actions, while the same text had worked an hour earlier.
+    # Retries with backoff are the only thing that helps - and a run that ends
+    # in NoAudioReceived must exit non-zero, so the scheduled slot is not
+    # silently consumed by a Reel with no voice.
+    delays = (0, 20, 60)
+    last_output = ""
+    for delay in delays:
+        if delay:
+            time.sleep(delay)
+        result = subprocess.run(
+            command, cwd=str(mpt_dir), capture_output=True, text=True,
+            timeout=1800, check=False,
+        )
+        if result.returncode == 0:
+            break
+        last_output = (result.stderr or "") + (result.stdout or "")
+        if "No audio was received" not in last_output:
+            break
+    else:
+        raise RenderError(
+            "the voice service (edge-tts) returned no audio three times in a row. "
+            "This is an outage on Microsoft's side, not a configuration problem. "
+            "Nothing was published for this slot."
+        )
     if result.returncode != 0:
-        tail = (result.stderr or result.stdout or "").strip().splitlines()[-6:]
+        tail = last_output.strip().splitlines()[-6:]
         raise RenderError("MPT failed: " + " | ".join(tail)[:400])
 
     candidates = sorted(

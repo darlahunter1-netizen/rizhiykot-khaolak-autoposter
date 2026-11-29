@@ -532,6 +532,43 @@ class RepositoryTests(unittest.TestCase):
                 bmod.resolve_channel("key", "org", "rizhiykot.khaolak")
             self.assertIn("refusing to guess", str(ctx.exception))
 
+    def test_reel_dry_run_argv_uses_a_multiplier_rate(self):
+        """MPT validates --voice-rate as a number > 0; "+0%" is rejected."""
+        from rizhiykot import render as rmod
+
+        self.assertNotIn("%", rmod.VOICE_RATE)
+        self.assertAlmostEqual(float(rmod.VOICE_RATE), 1.0)
+        argv = rmod.command_preview("текст", ROOT / "brand/mascot.svg", "cafe")
+        rate_at = argv.index("--voice-rate") + 1
+        self.assertAlmostEqual(float(argv[rate_at]), 1.0)
+
+    def test_subtitle_font_has_cyrillic(self):
+        """A Latin-only font turns every Russian subtitle into empty boxes.
+
+        Verified with fontTools: Anton-Regular has none of the 18 Russian
+        letters in the sample, Montserrat has all of them.
+        """
+        from fontTools.ttLib import TTFont
+
+        font = ROOT / "brand" / "Montserrat-ExtraBold.ttf"
+        self.assertTrue(font.exists(), "the bundled subtitle font is missing")
+        cmap = TTFont(font).getBestCmap()
+        sample = "В Таиланде рыжий кот приносит удачу"
+        missing = [c for c in sample if c != " " and ord(c) not in cmap]
+        self.assertEqual(missing, [])
+
+        from rizhiykot import render as rmod
+        self.assertEqual(rmod.FONT, "Montserrat-ExtraBold.ttf")
+
+    def test_voiceover_ends_with_a_full_stop(self):
+        """A bare final fragment makes edge-tts answer with no audio at all."""
+        for scene in smod.load_scenes():
+            if scene.kind != "reel":
+                continue
+            text = scene.voiceover()
+            self.assertTrue(text.endswith("."), scene.id)
+            self.assertNotIn("..", text, scene.id)
+
     def test_catalog_template_exists_and_is_empty(self):
         data = json.loads((ROOT / "content/catalog.json").read_text(encoding="utf-8"))
         self.assertEqual(data["products"], [])
