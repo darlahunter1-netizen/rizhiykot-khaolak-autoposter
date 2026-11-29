@@ -15,6 +15,7 @@ runner that tests replace.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,10 +38,21 @@ class Post:
     text: str = ""
 
 
-def _run(args: list[str], timeout: int = 120) -> tuple[int, str, str]:
+def _run(args: list[str], timeout: int = 120,
+         env: dict[str, str] | None = None) -> tuple[int, str, str]:
+    """Run the Buffer CLI. The key goes through the environment, never argv.
+
+    DateFlow passes it the same way, and argv is visible in `ps` to every other
+    process on the runner.
+    """
+    merged = dict(os.environ)
+    merged.setdefault("NO_COLOR", "1")
+    for name, value in (env or {}).items():
+        if value:
+            merged[name] = value
     try:
         completed = subprocess.run(
-            args, capture_output=True, text=True, timeout=timeout, check=False
+            args, capture_output=True, text=True, timeout=timeout, check=False, env=merged,
         )
     except FileNotFoundError:
         return 127, "", "the buffer CLI is not installed"
@@ -94,12 +106,30 @@ def parse_posts(payload: Any) -> list[Post]:
     return posts
 
 
+# Verified against Buffer CLI 2.3.0 (`buffer posts list --help`): the command
+# has **no** `--channel-id` and no `--status` flag. Filters travel inside the
+# `--json` input as `filter.channelIds` / `filter.status`, and `--fields` keeps
+# the response small. Passing the old flags made every live run die on the
+# queue check, so this shape is asserted by tests.
+LIST_FIELDS = "items.{id,status,dueAt,channelId,text},pageInfo.{hasNextPage,endCursor}"
+
+
+def posts_list_args(org_id: str, channel_id: str, limit: int = 100,
+                    fields: str = LIST_FIELDS) -> list[str]:
+    payload = {"organizationId": org_id, "filter": {"channelIds": [channel_id]}}
+    return ["buffer", "posts", "list", "--json", json.dumps(payload, ensure_ascii=False),
+            "--fields", fields, "--limit", str(limit), "--output", "json"]
+
+
 def list_posts(buffer_key: str, org_id: str, channel_id: str, status: str = "") -> list[Post]:
-    args = ["buffer", "posts", "list", "--organization-id", org_id,
-            "--channel-id", channel_id, "--json"]
-    if status:
-        args += ["--status", status]
-    code, out, err = _run(args)
+    """Future posts on exactly this channel.
+
+    The status filter is left out on purpose: Buffer's status enum has changed
+    over time and a legacy value must still be visible, otherwise an occupied
+    slot would look empty and the post would be duplicated.
+    """
+    args = posts_list_args(org_id, channel_id)
+    code, out, err = _run(args, env={"BUFFER_API_KEY": buffer_key})
     if code != 0:
         raise BufferError(f"buffer posts list failed ({code}): {err.strip()[:200]}")
     return parse_posts(_parse_json(out))
@@ -202,7 +232,8 @@ def validate_payload(payload: dict) -> None:
             raise BufferError("every asset needs an https URL")
 
 
-def create_post(payload: dict, payload_path: Path, dry_run: bool = True) -> tuple[int, str, str]:
+def create_post(payload: dict, payload_path: Path, dry_run: bool = True,
+               env: dict[str, str] | None = None) -> tuple[int, str, str]:
     """Write the payload and hand it to the CLI.
 
     `--dry-run` is passed by default: a live post needs an explicit decision
@@ -211,10 +242,170 @@ def create_post(payload: dict, payload_path: Path, dry_run: bool = True) -> tupl
     validate_payload(payload)
     payload_path.parent.mkdir(parents=True, exist_ok=True)
     payload_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    args = ["buffer", "posts", "create", "--input", str(payload_path)]
     if dry_run:
-        args.append("--dry-run")
-    return _run(args, timeout=180)
+        # `--dry-run` is dropped when `--input`/`--json` is used: the CLI builds
+        # its argument base from the JSON source and only merges pagination on
+        # top, so a `--dry-run` flag alongside `--input` is silently ignored and
+        # the post would be created for real. A dry run therefore passes the
+        # whole payload inline, where `--dry-run` is honoured.
+        args = ["buffer", "posts", "create", "--json",
+                json.dumps(payload, ensure_ascii=False), "--dry-run", "--output", "json"]
+    else:
+        args = ["buffer", "posts", "create", "--input", str(payload_path)]
+    return _run(args, timeout=180, env=env)
+
+
+# ── channel resolution ───────────────────────────────────────────────────────
+
+# `channels list` returns a plain list (dataPath "channels"), not a connection,
+# so the fields are top-level dotted paths - NOT `items.{...}`. Verified against
+# the CLI: the items form exits 2 with "Unknown field path(s)".
+CHANNELS_FIELDS = "id,name,service,displayName,descriptor,externalLink"
+
+
+@dataclass
+class Channel:
+    id: str
+    name: str = ""
+    display_name: str = ""
+    service: str = ""
+    descriptor: str = ""
+    external_link: str = ""
+
+    @property
+    def handles(self) -> list[str]:
+        """Every string a user could reasonably type for this channel."""
+        values = []
+        for raw in (self.name, self.display_name, self.descriptor, self.external_link):
+            if not raw:
+                continue
+            text = str(raw).strip()
+            values.append(text.lower())
+            if "instagram.com/" in text:
+                tail = text.rstrip("/").rsplit("/", 1)[-1]
+                values.append(tail.lower())
+            if text.startswith("@"):
+                values.append(text[1:].lower())
+        return [v for v in dict.fromkeys(values) if v]
+
+
+def parse_channels(payload: Any) -> list[Channel]:
+    """Accept every shape the CLI has used for a channel list."""
+    raw_items: Any = payload
+    if isinstance(payload, dict):
+        for key in ("channels", "items", "data"):
+            if isinstance(payload.get(key), list):
+                raw_items = payload[key]
+                break
+        else:
+            raw_items = [e.get("node") for e in payload.get("edges", []) if isinstance(e, dict)]
+    channels: list[Channel] = []
+    for item in raw_items or []:
+        if not isinstance(item, dict):
+            continue
+        channels.append(
+            Channel(
+                id=str(item.get("id") or ""),
+                name=str(item.get("name") or ""),
+                display_name=str(item.get("displayName") or item.get("display_name") or ""),
+                service=str(item.get("service") or ""),
+                descriptor=str(item.get("descriptor") or ""),
+                external_link=str(item.get("externalLink") or item.get("external_link") or ""),
+            )
+        )
+    return channels
+
+
+ACCOUNT_FIELDS = "id,name,organizations.{id,name}"
+
+
+def parse_organizations(payload: Any) -> list[str]:
+    """Organization ids from an `account` response: one or many accounts."""
+    found: list[str] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            orgs = node.get("organizations")
+            if isinstance(orgs, list):
+                for org in orgs:
+                    if isinstance(org, dict) and org.get("id"):
+                        found.append(str(org["id"]))
+            for value in node.values():
+                if isinstance(value, (dict, list)) and value is not node.get("organizations"):
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    return list(dict.fromkeys(found))
+
+
+def first_organization(buffer_key: str) -> str:
+    """The only organization on this key, or "" when there is not exactly one."""
+    args = ["buffer", "account", "--fields", ACCOUNT_FIELDS, "--output", "json"]
+    code, out, err = _run(args, env={"BUFFER_API_KEY": buffer_key})
+    if code != 0:
+        raise BufferError(f"buffer account failed ({code}): {err.strip()[:200]}")
+    orgs = parse_organizations(_parse_json(out))
+    if len(orgs) == 1:
+        return orgs[0]
+    if not orgs:
+        raise BufferError("no organization is visible to this key")
+    raise BufferError(
+        f"this key sees {len(orgs)} organizations; set RIZHIYKOT_BUFFER_ORG_ID "
+        "explicitly so the run cannot land in the wrong workspace"
+    )
+
+
+def resolve_organization(buffer_key: str, configured: str) -> str:
+    return configured or first_organization(buffer_key)
+
+
+def list_channels(buffer_key: str, org_id: str) -> list[Channel]:
+    args = ["buffer", "channels", "list", "--organization-id", org_id,
+            "--fields", CHANNELS_FIELDS, "--output", "json"]
+    code, out, err = _run(args, env={"BUFFER_API_KEY": buffer_key})
+    if code != 0:
+        raise BufferError(f"buffer channels list failed ({code}): {err.strip()[:200]}")
+    return parse_channels(_parse_json(out))
+
+
+def resolve_channel(buffer_key: str, org_id: str, wanted: str) -> Channel:
+    """Find exactly one channel by handle.
+
+    Ambiguity is an error, never a guess: two Instagram profiles matching the
+    same handle means the account changed, and posting to the wrong one is
+    unrecoverable. The error lists what was found, so the fix is obvious.
+    """
+    wanted_norm = wanted.strip().lower().lstrip("@")
+    if not wanted_norm:
+        raise BufferError("no channel id and no channel name to search for")
+    channels = list_channels(buffer_key, org_id)
+    matches = []
+    for channel in channels:
+        handles = channel.handles
+        exact = wanted_norm in handles
+        # A display name like "Rizhiy Kot Khaolak" may not contain the handle,
+        # but an account URL usually does, so fall back to a substring check.
+        loose = any(wanted_norm in h for h in handles)
+        if exact or loose:
+            matches.append(channel)
+    exact_matches = [c for c in matches if wanted_norm in c.handles]
+    pool = exact_matches or matches
+    if not pool:
+        listing = ", ".join(f"{c.service}:{c.name or c.id}" for c in channels) or "none"
+        raise BufferError(
+            f"no channel matches {wanted!r} in this organization. Channels seen: {listing}. "
+            "Refusing to post: there is no fallback channel."
+        )
+    if len(pool) > 1:
+        listing = ", ".join(f"{c.service}:{c.name or c.id}" for c in pool)
+        raise BufferError(
+            f"{wanted!r} matches {len(pool)} channels ({listing}); refusing to guess. "
+            "Set RIZHIYKOT_BUFFER_CHANNEL_ID explicitly."
+        )
+    return pool[0]
 
 
 def image_asset(url: str) -> dict:

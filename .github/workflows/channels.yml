@@ -1,0 +1,42 @@
+name: Buffer channels (read-only)
+
+# A one-click, read-only look at what the Buffer key can see. It never creates a
+# post: the only command it runs is `cli channels`, which queries the account
+# and prints the channels. Use it to confirm the ginger-cat channel is picked
+# before anything is armed.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  channels:
+    name: list Buffer channels
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --quiet pyyaml
+          npm install --global @bufferapp/cli@2.3.0 --no-audit --no-fund
+
+      - name: List channels
+        env:
+          RIZHIYKOT_BUFFER_API_KEY: ${{ secrets.RIZHIYKOT_BUFFER_API_KEY }}
+          RIZHIYKOT_BUFFER_ORG_ID: ${{ secrets.RIZHIYKOT_BUFFER_ORG_ID }}
+          RIZHIYKOT_BUFFER_CHANNEL_ID: ${{ secrets.RIZHIYKOT_BUFFER_CHANNEL_ID }}
+          RIZHIYKOT_BUFFER_CHANNEL_NAME: ${{ vars.RIZHIYKOT_BUFFER_CHANNEL_NAME || 'rizhiykot.khaolak' }}
+          RIZHIYKOT_TIMEZONE: Asia/Bangkok
+        run: python -m rizhiykot.cli channels

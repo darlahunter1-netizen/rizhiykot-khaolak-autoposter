@@ -72,11 +72,28 @@ class IsolationTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             cfg.check_isolation()
 
-    def test_publish_requires_all_three_buffer_values(self):
-        cfg = Config(buffer_key="k", buffer_org_id="", buffer_channel_id="")
+    def test_publish_requires_the_buffer_key(self):
+        cfg = Config(buffer_key="", buffer_org_id="o", buffer_channel_id="c")
         with self.assertRaises(ConfigError) as ctx:
             cfg.require_publish()
-        self.assertIn("RIZHIYKOT_BUFFER_ORG_ID", str(ctx.exception))
+        self.assertIn("RIZHIYKOT_BUFFER_API_KEY", str(ctx.exception))
+
+    def test_channel_may_come_from_the_handle(self):
+        """The id is optional: the workflow can find the channel by its name.
+
+        Without a name and without an id there is still nothing to post to, so
+        that case must stay a hard error.
+        """
+        cfg = Config(buffer_key="k", buffer_org_id="o", buffer_channel_id="",
+                     buffer_channel_name="rizhiykot.khaolak")
+        cfg.require_publish()  # must not raise
+        self.assertTrue(cfg.channel_is_known())
+
+        blind = Config(buffer_key="k", buffer_org_id="o", buffer_channel_id="",
+                       buffer_channel_name="")
+        self.assertFalse(blind.channel_is_known())
+        with self.assertRaises(ConfigError):
+            blind.require_publish()
 
     def test_no_default_channel_is_ever_used(self):
         cfg = Config(buffer_key="k", buffer_org_id="o", buffer_channel_id="default")
@@ -289,6 +306,16 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(inputs["mode"]["default"], "dry-run")
         self.assertEqual(inputs["confirm"]["default"], "")
 
+    def test_channels_workflow_only_lists(self):
+        """The read-only workflow must not contain any post-creating command."""
+        import yaml
+
+        data = yaml.safe_load((ROOT / ".github/workflows/channels.yml").read_text(encoding="utf-8"))
+        text = json.dumps(data)
+        self.assertNotIn("posts create", text)
+        self.assertNotIn("cli publish", text)
+        self.assertEqual(data[True]["workflow_dispatch"], None)
+
     def test_schedule_is_locked_until_armed(self):
         """The crons must stay inert until the owner arms them on purpose."""
         import yaml
@@ -403,6 +430,107 @@ class RepositoryTests(unittest.TestCase):
 
         self.assertEqual(summary(0, 0), "")
         self.assertEqual(summary(0, 2), "Rizhiy Kot: 0 post(s) scheduled\nskipped 2 occupied slot(s)")
+
+    def test_posts_list_uses_json_filter_not_flags(self):
+        """CLI 2.3.0 has no --channel-id/--status on `posts list`.
+
+        The old argv made every live run fail at the queue check, so the shape
+        is pinned here.
+        """
+        args = bmod.posts_list_args("org123", "chan456")
+        self.assertEqual(args[:3], ["buffer", "posts", "list"])
+        self.assertNotIn("--channel-id", args)
+        self.assertNotIn("--status", args)
+        payload = json.loads(args[args.index("--json") + 1])
+        self.assertEqual(payload["organizationId"], "org123")
+        self.assertEqual(payload["filter"]["channelIds"], ["chan456"])
+        self.assertIn("--fields", args)
+
+    def test_dry_run_passes_payload_inline_not_via_input(self):
+        """`--dry-run` is ignored when the payload comes from --input.
+
+        The CLI builds variables from the JSON source and only merges pagination
+        on top, so flags next to --input are dropped. A dry run must therefore
+        use --json, where --dry-run is honoured.
+        """
+        payload = bmod.build_payload(
+            "chan456", "text", "2026-12-01T05:00:00Z", "reel",
+            [bmod.video_asset("https://example.com/a.mp4")],
+        )
+        seen = {}
+
+        def fake_run(args, timeout=120, env=None):
+            seen["args"] = list(args)
+            return 0, "{}", ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(bmod, "_run", side_effect=fake_run):
+                bmod.create_post(payload, pathlib.Path(tmp) / "p.json", dry_run=True)
+            args = seen["args"]
+            self.assertIn("--dry-run", args)
+            self.assertNotIn("--input", args)
+            self.assertIn("--json", args)
+            inline = json.loads(args[args.index("--json") + 1])
+            self.assertEqual(inline, payload)
+
+            with patch.object(bmod, "_run", side_effect=fake_run):
+                bmod.create_post(payload, pathlib.Path(tmp) / "p2.json", dry_run=False)
+            self.assertIn("--input", seen["args"])
+            self.assertNotIn("--dry-run", seen["args"])
+
+    def test_organization_resolution(self):
+        one = {"id": "acc", "organizations": [{"id": "org-one", "name": "Mine"}]}
+        two = {"id": "acc", "organizations": [{"id": "org-a"}, {"id": "org-b"}]}
+        self.assertEqual(bmod.parse_organizations(one), ["org-one"])
+        self.assertEqual(bmod.parse_organizations(two), ["org-a", "org-b"])
+        self.assertEqual(bmod.parse_organizations({"data": {"account": one}}), ["org-one"])
+
+        with patch.object(bmod, "_run", return_value=(0, json.dumps(one), "")):
+            self.assertEqual(bmod.first_organization("k"), "org-one")
+        with patch.object(bmod, "_run", return_value=(0, json.dumps(two), "")):
+            with self.assertRaises(bmod.BufferError) as ctx:
+                bmod.first_organization("k")
+            self.assertIn("RIZHIYKOT_BUFFER_ORG_ID", str(ctx.exception))
+
+    def test_channel_resolution(self):
+        payload = {"items": [
+            {"id": "aaa1", "name": "dataflow", "service": "instagram",
+             "externalLink": "https://www.instagram.com/dataflow_planner"},
+            {"id": "bbb2", "name": "rizhiykot.khaolak", "service": "instagram",
+             "externalLink": "https://www.instagram.com/rizhiykot.khaolak"},
+        ]}
+        channels = bmod.parse_channels(payload)
+        self.assertEqual([c.id for c in channels], ["aaa1", "bbb2"])
+
+        # `channels list` returns a plain JSON list, and older builds wrapped it.
+        for shape in (payload["items"], {"channels": payload["items"]},
+                      {"items": payload["items"]},
+                      {"edges": [{"node": item} for item in payload["items"]]}):
+            self.assertEqual([c.id for c in bmod.parse_channels(shape)], ["aaa1", "bbb2"])
+
+        # The fields request must stay top-level: `items.{...}` is rejected by
+        # the CLI with "Unknown field path(s)".
+        self.assertNotIn("items.", bmod.CHANNELS_FIELDS)
+
+        with patch.object(bmod, "list_channels", return_value=channels):
+            picked = bmod.resolve_channel("key", "org", "rizhiykot.khaolak")
+            self.assertEqual(picked.id, "bbb2")          # never the other channel
+            picked = bmod.resolve_channel("key", "org", "@rizhiykot.khaolak")
+            self.assertEqual(picked.id, "bbb2")
+
+            with self.assertRaises(bmod.BufferError):
+                bmod.resolve_channel("key", "org", "some.other.account")
+            with self.assertRaises(bmod.BufferError):
+                bmod.resolve_channel("key", "org", "")
+
+        dupes = {"items": [
+            {"id": "c1", "name": "rizhiykot.khaolak", "service": "instagram"},
+            {"id": "c2", "name": "rizhiykot.khaolak", "service": "instagram"},
+        ]}
+        with patch.object(bmod, "list_channels", return_value=bmod.parse_channels(dupes)):
+            with self.assertRaises(bmod.BufferError) as ctx:
+                bmod.resolve_channel("key", "org", "rizhiykot.khaolak")
+            self.assertIn("refusing to guess", str(ctx.exception))
 
     def test_catalog_template_exists_and_is_empty(self):
         data = json.loads((ROOT / "content/catalog.json").read_text(encoding="utf-8"))

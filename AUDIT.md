@@ -52,10 +52,37 @@
 углу. Убрать его бесплатно нельзя. Для карусели это перекрывается копирайтом
 шаблона, для Reels знак остаётся в кадре.
 
+### Буферный CLI: что проверено живьём
+
+Установленный `@bufferapp/cli@2.3.0`, `--help` и реальные вызовы без сети:
+
+| Проверка | Результат |
+|---|---|
+| `posts list --channel-id/--status` | **таких флагов нет**; фильтр только через `--json` → `filter.channelIds`. Старый argv падал бы на первом же живом прогоне |
+| `channels list --fields 'items.{...}'` | ошибка `exit 2 / Unknown field path(s)`; поля только верхнеуровневые |
+| `posts create --input … --dry-run` | `--dry-run` **игнорируется**: переменные строятся из JSON-источника, флаги отбрасываются. Подтверждено на живом CLI: `exit 0` без проверки, то есть предпроверка была фиктивной |
+| `posts create --json … --dry-run` | `exit 0`, документ GraphQL и переменные совпадают с payload побайтово — настоящая проверка |
+| `posts list --json` | уходит в API и возвращает `AUTH_ERROR` на подставном ключе, то есть argv разобран верно |
+
+Вывод: dry-run теперь идёт через `--json`, живой пост — через `--input`, ключ
+передаётся только в окружении (`BUFFER_API_KEY`), не в argv.
+
+### Выбор канала
+
+В аккаунте два Instagram-канала, поэтому канал не берётся по умолчанию:
+
+1. `RIZHIYKOT_BUFFER_CHANNEL_ID`, если задан;
+2. иначе поиск по имени `rizhiykot.khaolak` в организации (организация тоже
+   находится сама, если она одна);
+3. ровно одно совпадение — работаем; ноль или два — прогон останавливается.
+
+Тесты: `test_channel_resolution`, `test_organization_resolution`,
+`test_channel_may_come_from_the_handle`.
+
 ## Тесты
 
 ```
-python -m unittest discover -s tests   38 тестов, OK
+python -m unittest discover -s tests   49 тестов, OK
 python -m compileall -q rizhiykot tests  OK
 actionlint .github/workflows/*.yml      0 ошибок
 python -m rizhiykot.cli validate        14 сценариев, 0 невалидных
@@ -87,7 +114,8 @@ python -m rizhiykot.cli publish         dry run, exit 0, Buffer не трону�
 
 | Пункт | Причина |
 |---|---|
-| Живая публикация в Buffer | нужен подтверждённый канал @rizhiykot.khaolak и разрешение владельца |
+| Живая публикация в Buffer | нужен ключ и разрешение владельца; канал находится автоматически |
+| Настоящий рендер MPT в Actions | MPT ставится в job, но прогон с рендером ещё ни разу не выполнялся |
 | Реальный рендер MPT | в песочнице нет установленного MPT и Pexels-ключа; проверен только argv |
 | Gemini-иллюстрации | нет ключа |
 | Карусель в настоящем Instagram | требует живой публикации |

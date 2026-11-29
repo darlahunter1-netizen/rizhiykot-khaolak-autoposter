@@ -26,6 +26,11 @@ on:
 permissions:
   contents: write
 
+env:
+  PYTHONUNBUFFERED: "1"
+  # MPT is installed by the job itself, exactly like the first channel does it.
+  MPT_DIR: ${{ github.workspace }}/mpt
+
 concurrency:
   group: rizhiykot-daily
   cancel-in-progress: false
@@ -37,7 +42,7 @@ jobs:
     # dry run, so the daily batch stays visible instead of silently vanishing.
     # The switch lives in the mode step below and gates production only.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       # The default GITHUB_TOKEN is enough to read the repo, which is all a dry
       # run needs. The workflow only switches to the media-upload token in the
@@ -49,6 +54,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Set up Node.js for the Buffer CLI
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install the official Buffer CLI
+        run: |
+          npm install --global @bufferapp/cli@2.3.0 --no-audit --no-fund
+          buffer --version
 
       - name: Install dependencies
         run: |
@@ -65,6 +80,27 @@ jobs:
           out = subprocess.run([exe, "-version"], capture_output=True, text=True)
           print(out.stdout.splitlines()[0])
           PY
+
+      - name: Cache pip and Whisper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/huggingface
+          key: rizhiykot-mpt-v1.3.10
+
+      - name: Install MoneyPrinterTurbo
+        # Only a live run renders; a dry run never needs the two minutes.
+        if: github.event_name == 'schedule' || (inputs.mode == 'publish' && inputs.confirm == 'PUBLISH')
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v1.3.10 \
+            https://github.com/harry0703/MoneyPrinterTurbo.git "$MPT_DIR"
+          python -m pip install --quiet --disable-pip-version-check -r "$MPT_DIR/requirements.txt"
+          mkdir -p "$MPT_DIR/resource/fonts"
+          curl -fsSL -o "$MPT_DIR/resource/fonts/Anton-Regular.ttf" \
+            "https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf"
+          test -f "$MPT_DIR/cli.py"
 
       - name: Validate the scene bank
         run: python -m rizhiykot.cli validate
@@ -109,13 +145,15 @@ jobs:
           RIZHIYKOT_BUFFER_API_KEY: ${{ secrets.RIZHIYKOT_BUFFER_API_KEY }}
           RIZHIYKOT_BUFFER_ORG_ID: ${{ secrets.RIZHIYKOT_BUFFER_ORG_ID }}
           RIZHIYKOT_BUFFER_CHANNEL_ID: ${{ secrets.RIZHIYKOT_BUFFER_CHANNEL_ID }}
+          RIZHIYKOT_BUFFER_CHANNEL_NAME: ${{ vars.RIZHIYKOT_BUFFER_CHANNEL_NAME || 'rizhiykot.khaolak' }}
           RIZHIYKOT_GITHUB_TOKEN: ${{ secrets.RIZHIYKOT_GITHUB_TOKEN }}
           RIZHIYKOT_GITHUB_REPO: ${{ github.repository }}
           RIZHIYKOT_TELEGRAM_BOT_TOKEN: ${{ secrets.RIZHIYKOT_TELEGRAM_BOT_TOKEN }}
           RIZHIYKOT_TELEGRAM_CHAT_ID: ${{ secrets.RIZHIYKOT_TELEGRAM_CHAT_ID }}
           RIZHIYKOT_GEMINI_API_KEY: ${{ secrets.RIZHIYKOT_GEMINI_API_KEY }}
           RIZHIYKOT_TIMEZONE: Asia/Bangkok
-          MPT_DIR: /opt/MoneyPrinterTurbo
+          # Inherits the job-level MPT_DIR (${{ github.workspace }}/mpt) so the
+          # renderer finds the checkout the install step created.
         run: |
           if [ "$MODE_LIVE" = "true" ]; then
             python -m rizhiykot.cli publish --live

@@ -132,16 +132,26 @@ def schedule_day(
     cfg.check_isolation()
     if live:
         cfg.require_publish()
+        org_id, channel_id = ensure_target(cfg)
+        if not channel_id:
+            raise ConfigError("no Buffer channel was resolved; refusing to publish")
+    elif cfg.buffer_key:
+        # A dry run with a real key checks the channel and the queue too, so the
+        # first live run is never the first time a problem shows up. It still
+        # cannot create anything: creating is gated on `live`.
+        org_id, channel_id = ensure_target(cfg)
+        if not channel_id:
+            raise ConfigError("no Buffer channel was resolved; refusing to plan")
+    else:
+        org_id, channel_id = cfg.buffer_org_id, cfg.buffer_channel_id
 
     work = work or Path(cfg.work_dir)
     plans: list[SlotPlan] = []
 
     existing = []
-    if cfg.buffer_key and cfg.buffer_org_id and cfg.buffer_channel_id:
+    if cfg.buffer_key and org_id and channel_id:
         try:
-            existing = buffer_mod.list_posts(
-                cfg.buffer_key, cfg.buffer_org_id, cfg.buffer_channel_id
-            )
+            existing = buffer_mod.list_posts(cfg.buffer_key, org_id, channel_id)
             _log(f"  buffer queue: {len(existing)} post(s) visible")
         except buffer_mod.BufferError as exc:
             if live:
@@ -159,7 +169,7 @@ def schedule_day(
         )
         plans.append(plan)
 
-        if existing and buffer_mod.slot_is_taken(existing, plan.due_at, cfg.buffer_channel_id):
+        if existing and buffer_mod.slot_is_taken(existing, plan.due_at, channel_id):
             plan.skip_reason = "slot already occupied in Buffer"
             _log(f"  {plan.slot}: skip, already scheduled at {plan.local_label}")
             continue
@@ -191,23 +201,27 @@ def schedule_day(
             assets = [buffer_mod.image_asset(url) for url in urls]
 
         payload = buffer_mod.build_payload(
-            cfg.buffer_channel_id, scene.caption(), plan.due_at, role, assets
+            channel_id, scene.caption(), plan.due_at, role, assets
         )
         buffer_mod.validate_payload(payload)
 
         payload_path = work / f"{scene.id}_payload.json"
-        code, out, err = buffer_mod.create_post(payload, payload_path, dry_run=True)
+        code, out, err = buffer_mod.create_post(
+            payload, payload_path, dry_run=True, env={"BUFFER_API_KEY": cfg.buffer_key}
+        )
         if code != 0:
             raise PublishError(f"buffer dry-run rejected the payload: {err.strip()[:300]}")
 
         # Re-check right before the real call: another run may have filled it.
-        fresh = buffer_mod.list_posts(cfg.buffer_key, cfg.buffer_org_id, cfg.buffer_channel_id)
-        if buffer_mod.slot_is_taken(fresh, plan.due_at, cfg.buffer_channel_id):
+        fresh = buffer_mod.list_posts(cfg.buffer_key, cfg.buffer_org_id, channel_id)
+        if buffer_mod.slot_is_taken(fresh, plan.due_at, channel_id):
             plan.skip_reason = "slot was taken by a concurrent run"
             _log("    skip: the slot was taken while we prepared it")
             continue
 
-        code, out, err = buffer_mod.create_post(payload, payload_path, dry_run=False)
+        code, out, err = buffer_mod.create_post(
+            payload, payload_path, dry_run=False, env={"BUFFER_API_KEY": cfg.buffer_key}
+        )
         if code != 0:
             raise PublishError(f"buffer refused the post: {err.strip()[:300]}")
         plan.created = True
@@ -215,6 +229,29 @@ def schedule_day(
 
     state.save()
     return plans
+
+
+def ensure_target(cfg: Config) -> tuple[str, str]:
+    """Return (organization id, channel id), discovering whatever is missing.
+
+    A wrong or ambiguous match stops the run; there is no default channel.
+    """
+    if not cfg.buffer_key:
+        return cfg.buffer_org_id, cfg.buffer_channel_id
+
+    org_id = buffer_mod.resolve_organization(cfg.buffer_key, cfg.buffer_org_id)
+    _log(f"  organization: …{org_id[-4:]}")
+
+    if cfg.buffer_channel_id:
+        _log(f"  channel: using the configured id (…{cfg.buffer_channel_id[-4:]})")
+        return org_id, cfg.buffer_channel_id
+
+    channel = buffer_mod.resolve_channel(cfg.buffer_key, org_id, cfg.buffer_channel_name)
+    _log(
+        f"  channel: {channel.service} '{channel.name or channel.display_name}' "
+        f"resolved from {cfg.buffer_channel_name!r} (id …{channel.id[-4:]})"
+    )
+    return org_id, channel.id
 
 
 def _uploader(cfg: Config):

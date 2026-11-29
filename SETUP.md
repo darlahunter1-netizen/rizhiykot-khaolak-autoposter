@@ -5,23 +5,38 @@ GitHub Actions Secrets.
 
 ---
 
-## 1. Buffer: организация и канал
+## 1. Buffer: ключ и канал
 
-1. В Buffer убедитесь, что Instagram **@rizhiykot.khaolak** подключён.
-2. Возьмите три значения:
-   - `organization id` — в настройках организации;
-   - `channel id` — у подключённого Instagram-канала;
-   - API key — в настройках API.
+У вас в Buffer два Instagram-канала: рабочий и @rizhiykot.khaolak. Отсюда два
+правила, зашитых в код: **никакого канала по умолчанию** и **никакой подстановки
+чужого канала**.
 
-CLI-команды для проверки, что вы смотрите на правильный канал:
+Нужен **один секрет** — `RIZHIYKOT_BUFFER_API_KEY` (Personal API key из настроек
+Buffer). Всё остальное workflow выясняет сам:
+
+1. берёт организацию из вашего аккаунта;
+2. ищет в ней Instagram-канал по имени `rizhiykot.khaolak`;
+3. если совпадение ровно одно — работает с ним;
+4. если совпадений ноль или два — **останавливается** и пишет, что нашёл.
+
+Ничего копировать руками не нужно. Проверить, что видит CLI, можно так:
 
 ```bash
-buffer channels list --organization-id <ORG> --json
-buffer posts list --organization-id <ORG> --channel-id <CHANNEL> --json
+buffer account --fields 'organizations.{id,name}' --output json
+buffer channels list --organization-id <ORG> --fields id,name,service,displayName
 ```
 
-Если `channels list` показывает аккаунт DateFlow — вы взяли не ту
-организацию. Остановитесь и проверьте ещё раз.
+`channels list` не принимает `items.{...}` — это ошибка формата, а не ваша.
+
+Если организация и впрямь не одна, задайте её явно:
+
+```bash
+gh secret set RIZHIYKOT_BUFFER_ORG_ID --repo darlahunter1-netizen/rizhiykot-khaolak-autoposter
+```
+
+Отдельный `RIZHIYKOT_BUFFER_CHANNEL_ID` больше не обязателен. Он нужен только
+в одном случае: если в организации окажутся два канала с одинаковым именем —
+тогда ID снимает неоднозначность.
 
 ---
 
@@ -31,27 +46,48 @@ Settings → Secrets and variables → Actions → New repository secret.
 
 Обязательные для публикации:
 
-| Имя | Откуда |
+| Имя | Зачем |
 |---|---|
-| `RIZHIYKOT_BUFFER_API_KEY` | кабинет Buffer |
-| `RIZHIYKOT_BUFFER_ORG_ID` | кабинет Buffer |
-| `RIZHIYKOT_BUFFER_CHANNEL_ID` | кабинет Buffer, канал @rizhiykot.khaolak |
-| `RIZHIYKOT_GITHUB_TOKEN` | fine-grained token на этот репозиторий, права **Contents: write** |
+| `RIZHIYKOT_BUFFER_API_KEY` | API key Buffer |
+| `RIZHIYKOT_GITHUB_TOKEN` | fine-grained token на этот репозиторий, **Contents: write** — чтобы заливать медиа в Releases |
 
 Необязательные:
 
 | Имя | Зачем |
 |---|---|
+| `RIZHIYKOT_BUFFER_ORG_ID` | только если организаций несколько и нужна конкретная |
+| `RIZHIYKOT_BUFFER_CHANNEL_ID` | только если имя канала неоднозначно |
 | `RIZHIYKOT_TELEGRAM_BOT_TOKEN` | уведомления |
 | `RIZHIYKOT_TELEGRAM_CHAT_ID` | уведомления |
 | `RIZHIYKOT_GEMINI_API_KEY` | второй источник иллюстраций |
 
-Не используйте токен с правами на другие репозитории: этому проекту достаточно
-одного.
+Не берите токен из старого проекта: каждая переменная здесь начинается с
+`RIZHIYKOT_`, чужой ключ не подхватится, а проверка изоляции остановит прогон.
 
 ---
 
-## 3. Первый запуск
+## 3. Проверить канал одной кнопкой
+
+Actions → **Buffer channels (read-only)** → Run workflow. Это единственное, что
+стоит запускать до эфира: команда только читает аккаунт и печатает каналы.
+
+Ожидаемый вывод:
+
+```
+organization: discovered (…XXXX)
+  instagram    rizhiykot.khaolak  <- this one
+  instagram    <второй канал>
+instagram channels: 2
+channel: would use instagram 'rizhiykot.khaolak' (id …XXXX)
+```
+
+Если строка `<- this one` не появилась или каналов с этим именем два — workflow
+скажет об этом прямо. Посты при этом не создаются: у команды нет такого кода.
+
+---
+
+## 4. Первый запуск
+
 
 1. Actions → **Rizhiy Kot daily** → Run workflow
 2. `mode`: `dry-run` (по умолчанию)
@@ -67,12 +103,15 @@ mode: dry run
 
 ---
 
-## 4. Проверка перед первой живой публикацией
+## 5. Проверка перед первой живой публикацией
 
 Три вещи, каждая обязательна:
 
-1. **Канал тот.** Сверьте `RIZHIYKOT_BUFFER_CHANNEL_ID` с выводом
-   `buffer channels list`. В логе не должно быть посторонних аккаунтов.
+1. **Канал тот.** В логе живой прогон печатает строку вида
+   `channel: instagram 'rizhiykot.khaolak' resolved from 'rizhiykot.khaolak' (id …XXXX)`.
+   Убедитесь, что это он, а не второй канал. Если в организации вдруг два
+   канала с этим именем, прогон остановится сам — тогда и только тогда
+   задайте `RIZHIYKOT_BUFFER_CHANNEL_ID`.
 2. **Каталог пуст, и это правильно.** Проверьте `content/catalog.json`:
    `products: []`. Пока владелец не подтвердил цены, их публиковать нельзя.
 3. **Разрешение получено.** Живая публикация создаёт реальные посты в
@@ -88,7 +127,7 @@ mode: dry run
 `live=false` и пишет в лог, что замок закрыт. Расписание при этом работает как
 dry run — видно, какие слоты и сценарии были бы взяты.
 
-Снятие — строго после проверок из раздела 4:
+Снятие — строго после проверок из раздела 5:
 
 1. Settings → Secrets and variables → Actions → Variables → New repository
    variable: `RIZHIYKOT_SCHEDULE_ARMED` = `yes`
@@ -100,7 +139,7 @@ dry run — видно, какие слоты и сценарии были бы 
 
 ---
 
-## 5. Что делать, если слот пропущен
+## 6. Что делать, если слот пропущен
 
 | Ситуация | Что происходит |
 |---|---|
@@ -114,7 +153,7 @@ dry run — видно, какие слоты и сценарии были бы 
 
 ---
 
-## 6. Частые ошибки
+## 7. Частые ошибки
 
 | Сообщение | Причина | Что делать |
 |---|---|---|

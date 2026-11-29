@@ -18,6 +18,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 LOCAL_TZ = "Asia/Bangkok"
 
+# Used only when RIZHIYKOT_BUFFER_CHANNEL_ID is empty: the workflow looks the
+# channel up by this handle instead of asking a human to copy an ID. It must
+# match exactly one Instagram channel, otherwise the run stops.
+DEFAULT_CHANNEL_NAME = "rizhiykot.khaolak"
+
 # 12:00 Reel, 19:00 carousel, both local to Asia/Bangkok.
 SLOTS = (
     {"name": "reel", "hour": 12, "minute": 0, "kind": "reel"},
@@ -51,6 +56,8 @@ class Config:
     buffer_key: str = field(default="", repr=False)
     buffer_org_id: str = ""
     buffer_channel_id: str = ""
+    # Optional: find the channel by handle/name when the ID is not known yet.
+    buffer_channel_name: str = ""
     telegram_token: str = field(default="", repr=False)
     telegram_chat_id: str = ""
     github_token: str = field(default="", repr=False)
@@ -73,6 +80,7 @@ class Config:
             buffer_key=_env("RIZHIYKOT_BUFFER_API_KEY"),
             buffer_org_id=_env("RIZHIYKOT_BUFFER_ORG_ID"),
             buffer_channel_id=_env("RIZHIYKOT_BUFFER_CHANNEL_ID"),
+            buffer_channel_name=_env("RIZHIYKOT_BUFFER_CHANNEL_NAME", DEFAULT_CHANNEL_NAME),
             telegram_token=_env("RIZHIYKOT_TELEGRAM_BOT_TOKEN"),
             telegram_chat_id=_env("RIZHIYKOT_TELEGRAM_CHAT_ID"),
             github_token=_env("RIZHIYKOT_GITHUB_TOKEN"),
@@ -101,15 +109,32 @@ class Config:
                 f"unknown timezone {self.timezone_name!r}; use an IANA name such as {LOCAL_TZ}"
             ) from exc
 
+    def channel_is_known(self) -> bool:
+        return bool(self.buffer_channel_id or self.buffer_channel_name)
+
     def require_publish(self) -> None:
-        """Fail loudly rather than posting into the wrong account."""
+        """Fail loudly rather than posting into the wrong account.
+
+        The key is mandatory. The organization and the channel id are optional:
+        both are discovered from the account when they are not set. What must
+        never happen is publishing with no way to identify the channel, so an
+        empty name *and* an empty id is an error.
+        """
         missing = [name for name in REQUIRED_FOR_PUBLISH if not getattr(self, _attr(name))]
+        if "RIZHIYKOT_BUFFER_CHANNEL_ID" in missing and self.buffer_channel_name:
+            # The ID may be resolved from the handle at run time.
+            missing = [m for m in missing if m != "RIZHIYKOT_BUFFER_CHANNEL_ID"]
         if missing:
             raise ConfigError(
                 "refusing to publish: missing " + ", ".join(missing) +
                 ". These must be set as repository secrets; there is no default."
             )
-        if self.buffer_channel_id in ("", "0", "none", "default"):
+        if not self.channel_is_known():
+            raise ConfigError(
+                "refusing to publish: neither RIZHIYKOT_BUFFER_CHANNEL_ID nor "
+                "RIZHIYKOT_BUFFER_CHANNEL_NAME is set, so the target channel is unknown"
+            )
+        if self.buffer_channel_id and self.buffer_channel_id.strip().lower() in ("0", "none", "default"):
             raise ConfigError("RIZHIYKOT_BUFFER_CHANNEL_ID looks like a placeholder")
 
     def check_isolation(self) -> None:

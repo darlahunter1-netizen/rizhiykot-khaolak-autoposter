@@ -19,6 +19,58 @@ from .state import State
 STATE_PATH = Path(".rizhiykot-state.json")
 
 
+def cmd_channels(cfg: Config) -> int:
+    """Read-only look at the Buffer account: organization and channels.
+
+    This exists so the first real run can be prepared without a human copying
+    IDs and without any risk: it lists what the key can see and stops.
+    """
+    from . import buffer as buffer_mod
+
+    if not cfg.buffer_key:
+        print("RIZHIYKOT_BUFFER_API_KEY is not set; nothing to look at", file=sys.stderr)
+        return 1
+    org = cfg.buffer_org_id
+    try:
+        if not org:
+            org = buffer_mod.first_organization(cfg.buffer_key)
+            if not org:
+                print("the key belongs to no organization", file=sys.stderr)
+                return 1
+            print(f"organization: discovered (…{org[-4:]})")
+        else:
+            print(f"organization: from the secret (…{org[-4:]})")
+        channels = buffer_mod.list_channels(cfg.buffer_key, org)
+    except buffer_mod.BufferError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if not channels:
+        print("no channels are connected to this organization")
+        return 1
+    for channel in channels:
+        marker = ""
+        if channel.service == "instagram" and cfg.buffer_channel_name:
+            wanted = cfg.buffer_channel_name.lower().lstrip("@")
+            if wanted in channel.handles:
+                marker = "  <- this one"
+        print(f"  {channel.service:12s} {channel.name or channel.display_name or channel.id}{marker}")
+
+    instagram = [c for c in channels if c.service == "instagram"]
+    print(f"instagram channels: {len(instagram)}")
+    if cfg.buffer_channel_id:
+        print(f"channel: pinned by RIZHIYKOT_BUFFER_CHANNEL_ID (…{cfg.buffer_channel_id[-4:]})")
+        return 0
+    try:
+        picked = buffer_mod.resolve_channel(cfg.buffer_key, org, cfg.buffer_channel_name)
+    except buffer_mod.BufferError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"channel: would use {picked.service} '{picked.name or picked.display_name}' "
+          f"(id …{picked.id[-4:]})")
+    return 0
+
+
 def cmd_validate() -> int:
     scenes = load_scenes()
     failures = 0
@@ -100,7 +152,8 @@ def cmd_publish(cfg: Config, live: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Rizhiy Kot autoposter")
-    parser.add_argument("command", choices=["validate", "plan", "publish", "plan-only"])
+    parser.add_argument("command",
+                        choices=["validate", "plan", "publish", "plan-only", "channels"])
     parser.add_argument("--live", action="store_true",
                         help="create real Buffer posts; without it everything is a dry run")
     args = parser.parse_args(argv)
@@ -117,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "plan-only":
         print("config: not required for a dry run")
         return cmd_plan_only(cfg)
+    if args.command == "channels":
+        return cmd_channels(cfg)
     print(f"config: {cfg.redact()}")
     if args.command == "plan":
         return cmd_plan(cfg)

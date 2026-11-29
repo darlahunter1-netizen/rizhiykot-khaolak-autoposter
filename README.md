@@ -150,16 +150,48 @@ MPT добавляет поверх: русскую озвучку `ru-RU-Dmitry
 | Секрет | Обязателен | Зачем |
 |---|---|---|
 | `RIZHIYKOT_BUFFER_API_KEY` | для публикации | доступ к Buffer |
-| `RIZHIYKOT_BUFFER_ORG_ID` | для публикации | организация Buffer |
-| `RIZHIYKOT_BUFFER_CHANNEL_ID` | для публикации | **канал @rizhiykot.khaolak** |
 | `RIZHIYKOT_GITHUB_TOKEN` | для публикации | загрузка медиа в Releases |
+| `RIZHIYKOT_BUFFER_ORG_ID` | нет | только если организаций несколько |
+| `RIZHIYKOT_BUFFER_CHANNEL_ID` | нет | только если имя канала неоднозначно |
 | `RIZHIYKOT_TELEGRAM_BOT_TOKEN` | нет | уведомления |
 | `RIZHIYKOT_TELEGRAM_CHAT_ID` | нет | уведомления |
 | `RIZHIYKOT_GEMINI_API_KEY` | нет | второй источник иллюстраций |
 
-Если три ключевых секрета Buffer не заданы — публикация останавливается с
-понятной ошибкой. Значения по умолчанию для канала нет и не будет: иначе
-пост мог бы уйти в чужой аккаунт.
+### Как выбирается канал
+
+Канал не задаётся «на глаз» и не берётся по умолчанию. В Buffer у вас два
+Instagram-канала, поэтому логика такая:
+
+1. если задан `RIZHIYKOT_BUFFER_CHANNEL_ID` — используется он;
+2. иначе workflow ищет в организации Instagram-канал по имени
+   `rizhiykot.khaolak` (переопределяется переменной репозитория
+   `RIZHIYKOT_BUFFER_CHANNEL_NAME`);
+3. ровно одно совпадение → работаем; ноль или два → прогон останавливается с
+   ошибкой и списком найденных каналов.
+
+Второй канал при этом недостижим: подставлять «похожий» аккаунт код не умеет.
+Строка `channel: … resolved from …` в логе показывает, что выбрано.
+
+---
+
+## Что уже проверено на живом аккаунте
+
+Ключ Buffer проверен read-only, без единого поста:
+
+```
+organization: discovered (…3e13)
+channel: instagram 'rizhiykot.khaolak' resolved from 'rizhiykot.khaolak' (id …1ac8)
+buffer queue: 0 post(s) visible
+```
+
+В организации два Instagram-канала: `rizhiykot.khaolak` и `dataflow_planner`.
+Автоматика выбрала кота, очередь на нём пустая. На `dataflow_planner` в этот
+момент висел запланированный пост DateFlow — то есть второй канал живой, и
+спутать их было бы легко. Именно поэтому канал не берётся «по умолчанию».
+
+Dry run с настоящим ключом теперь проверяет и организацию, и канал, и очередь:
+первый живой прогон не станет первым, где что-то всплывёт. Создавать посты
+такой прогон по-прежнему не может — это отдельная ветка кода.
 
 ---
 
@@ -204,6 +236,7 @@ gh variable set RIZHIYKOT_SCHEDULE_ARMED --body yes \
 python -m rizhiykot.cli validate   # проверить банк сценариев
 python -m rizhiykot.cli plan       # что и когда уйдёт (нужен конфиг)
 python -m rizhiykot.cli plan-only  # то же, но вообще без ключей
+python -m rizhiykot.cli channels   # read-only: что видит ключ Buffer
 python -m rizhiykot.cli publish    # dry run, ничего не отправляет
 python -m unittest discover -s tests
 ```
