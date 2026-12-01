@@ -6,11 +6,17 @@
     "2026-12-02": {
       "reel": "RK-R04",
       "carousel": "RK-C04"
+    },
+    "2026-12-03": {
+      "reel": "RK-R05",
+      "carousel": "RK-C06"
     }
   },
   "used": [
     "RK-C03",
     "RK-R04",
-    "RK-C04"
+    "RK-C04",
+    "RK-R05",
+    "RK-C06"
   ]
 }
