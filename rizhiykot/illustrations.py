@@ -46,6 +46,16 @@ class IllustrationError(RuntimeError):
     """A safe, printable illustration error."""
 
 
+class GeminiQuotaError(IllustrationError):
+    """The key works but cannot generate images (quota or plan).
+
+    Separate from a generic failure because the right reaction is different:
+    a transient error is worth retrying, a quota error is not, and it must
+    drop straight to the bundled library rather than a provider that draws a
+    different character.
+    """
+
+
 @dataclass
 class Image:
     path: Path
@@ -211,6 +221,18 @@ def from_gemini(prompt: str, dest: Path, api_key: str, model: str, timeout: int 
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        # 429 on this API usually means the free tier has no image quota at all
+        # (limit: 0), not that this minute's allowance ran out. That is worth
+        # saying out loud: the caller must fall back to the library instead of
+        # a worse provider, and the owner needs to know why.
+        if exc.code == 429:
+            raise GeminiQuotaError(
+                "Gemini answered 429: the image generation quota for this key is "
+                "exhausted or not included in the plan (free tier reports limit: 0 "
+                "for image models)."
+            ) from None
+        return None
     except Exception:
         return None
     import base64

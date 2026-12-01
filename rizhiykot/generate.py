@@ -85,6 +85,10 @@ class GenerateError(RuntimeError):
     """A safe, printable generation error."""
 
 
+def _log(message: str) -> None:
+    print(message, flush=True)
+
+
 @dataclass
 class Generated:
     path: Path
@@ -185,9 +189,16 @@ def from_gemini(prompt: str, dest: Path, api_key: str,
     for index in range(max(1, attempts)):
         if index:
             time.sleep(BACKOFF[min(index, len(BACKOFF) - 1)])
-        image = illustrations.from_gemini(f"{STYLE}. Scene: {prompt}", dest,
-                                          api_key=api_key, model=model,
-                                          suffix="", reference=STYLE_ANCHOR)
+        try:
+            image = illustrations.from_gemini(f"{STYLE}. Scene: {prompt}", dest,
+                                              api_key=api_key, model=model,
+                                              suffix="", reference=STYLE_ANCHOR)
+        except illustrations.GeminiQuotaError as exc:
+            # Retrying a zero quota is just a slower way to fail, and the
+            # caller needs to hear it so it does not quietly hand the post to a
+            # provider that draws a different cat.
+            _log(f"  gemini: {exc} Falling back to the bundled library.")
+            raise
         if image is not None:
             # normalise and crop any bottom strip for consistency
             if _strip_caption(dest, dest.with_suffix(".norm.png")):
@@ -228,14 +239,23 @@ def build_set(prompts: list[str], out_dir: Path, *, prefix: str = "",
     out_dir.mkdir(parents=True, exist_ok=True)
     results: list[Generated] = []
     used: set[str] = set()
+    quota_exhausted = False
     started = time.time()
     for index, prompt in enumerate(prompts, start=1):
         remaining = None if budget is None else max(15.0, budget - (time.time() - started))
         target = out_dir / f"{prefix}{index:02d}.png"
-        if mode == "library":
+        if mode == "library" or quota_exhausted:
             results.append(_fallback(prompt, target, used))
             continue
-        made = from_gemini(prompt, target, gemini_key, model=gemini_model)
+        try:
+            made = from_gemini(prompt, target, gemini_key, model=gemini_model)
+        except illustrations.GeminiQuotaError:
+            # The key cannot draw. Every remaining slide goes to the library:
+            # the key-less provider is not a stand-in for this, it draws a
+            # different character. One log line, not seven.
+            quota_exhausted = True
+            results.append(_fallback(prompt, target, used))
+            continue
         if made is None and mode == "auto":
             made = generate(prompt, target, attempts=attempts, budget=remaining)
         if made is None:

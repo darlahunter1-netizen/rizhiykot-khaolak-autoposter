@@ -1059,6 +1059,51 @@ class DependencyTests(unittest.TestCase):
         self.assertIn('"aspectRatio": "9:16"', text)
 
 
+class GeminiQuotaTests(unittest.TestCase):
+    """A key with zero image quota must not degrade the whole post.
+
+    Measured with a real key: every image model answers 429 with
+    "free_tier ... limit: 0". Retrying wastes the run, and falling through to
+    the key-less provider puts a different character on the slides.
+    """
+
+    def test_a_quota_error_stops_retrying_immediately(self):
+        from unittest.mock import patch
+
+        from rizhiykot import generate as gmod
+        from rizhiykot.illustrations import GeminiQuotaError
+
+        calls = {"gemini": 0}
+
+        def quota(*a, **k):
+            calls["gemini"] += 1
+            raise GeminiQuotaError("limit: 0")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(gmod.illustrations, "from_gemini", side_effect=quota):
+                made = gmod.build_set(["кот", "полка", "чай"], pathlib.Path(tmp),
+                                      mode="auto", gemini_key="key")
+            self.assertEqual(calls["gemini"], 1, "a zero quota must not be retried")
+            self.assertEqual([m.source for m in made], ["library"] * 3)
+            self.assertTrue(all(m.path.exists() for m in made))
+
+    def test_the_keyless_provider_is_not_used_after_a_quota_error(self):
+        from unittest.mock import patch
+
+        from rizhiykot import generate as gmod
+        from rizhiykot.illustrations import GeminiQuotaError
+
+        def quota(*a, **k):
+            raise GeminiQuotaError("limit: 0")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(gmod.illustrations, "from_gemini", side_effect=quota), \
+                 patch.object(gmod, "generate", side_effect=AssertionError("must not run")):
+                made = gmod.build_set(["кот"], pathlib.Path(tmp), mode="auto",
+                                      gemini_key="key")
+            self.assertEqual([m.source for m in made], ["library"])
+
+
 class ImageSourceTests(unittest.TestCase):
     def test_library_mode_skips_the_network_entirely(self):
         """With no production-quality generator, the fixed set is the default.
