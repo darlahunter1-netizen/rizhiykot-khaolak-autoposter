@@ -68,9 +68,14 @@ class Config:
     work_dir: str = ""
     public_media_base: str = ""
     # free illustration providers; all optional
-    pollinations_enabled: bool = True
     gemini_key: str = field(default="", repr=False)
-    gemini_model: str = "gemini-3.8-flash"
+    # "auto" tries Gemini, then Pollinations, then the bundled library.
+    # "library" skips generation entirely - the right choice when no Gemini key
+    # is available, because measured here, the key-less provider drew a doll in
+    # a bonnet instead of the cat on one of two probes and left the other frame
+    # empty apart from a cat in the corner.
+    image_source: str = "auto"
+    gemini_model: str = "gemini-2.5-flash-image"
 
     # ── construction ───────────────────────────────────────────────────────
 
@@ -87,11 +92,11 @@ class Config:
             github_repo=_env("RIZHIYKOT_GITHUB_REPO", "darlahunter1-netizen/rizhiykot-khaolak-autoposter"),
             release_tag=_env("RIZHIYKOT_RELEASE_TAG", "rizhiykot-media"),
             timezone_name=_env("RIZHIYKOT_TIMEZONE", LOCAL_TZ),
-            mpt_dir=_env("MPT_DIR", "/opt/MoneyPrinterTurbo"),
+            mpt_dir=_env("MPT_DIR", ""),
             work_dir=_env("RIZHIYKOT_WORK_DIR", "/tmp/rizhiykot"),
-            pollinations_enabled=_env("RIZHIYKOT_POLLINATIONS", "1") not in ("0", "false", "no"),
             gemini_key=_env("RIZHIYKOT_GEMINI_API_KEY"),
-            gemini_model=_env("RIZHIYKOT_GEMINI_MODEL", "gemini-3.8-flash"),
+            image_source=_env("RIZHIYKOT_IMAGE_SOURCE", "auto").lower() or "auto",
+            gemini_model=_env("RIZHIYKOT_GEMINI_MODEL", "gemini-2.5-flash-image"),
         )
         cfg.public_media_base = _env(
             "RIZHIYKOT_MEDIA_BASE",
@@ -158,10 +163,10 @@ class Config:
             value = getattr(self, name)
             parts.append(f"{name}={'<set>' if value else '<unset>'}")
         parts += [
+            f"image_source={self.image_source}",
             f"buffer_org_id={_short(self.buffer_org_id)}",
             f"buffer_channel_id={_short(self.buffer_channel_id)}",
             f"timezone={self.timezone_name}",
-            f"pollinations={self.pollinations_enabled}",
         ]
         return " ".join(parts)
 

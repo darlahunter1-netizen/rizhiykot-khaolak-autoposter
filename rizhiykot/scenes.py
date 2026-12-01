@@ -154,8 +154,15 @@ def validate_scene(scene: Scene) -> tuple[bool, str]:
             return False, (f"{scene.id}: voiceover is ~{seconds:.1f}s, over the "
                            f"{MAX_SECONDS:.0f}s maximum")
     elif scene.kind == "carousel":
-        if not 5 <= len(scene.slides_ru) <= 7:
-            return False, f"{scene.id}: carousel needs 5-7 slides, has {len(scene.slides_ru)}"
+        # The bank lists the body slides only; the builder adds a cover and a
+        # closing slide on top. Together they must land inside Instagram's
+        # 5-7 window, which is what the renderer enforces - so a scene with 6
+        # body slides passed this check and then failed at publish time with
+        # 8 slides. Keeping the ranges in step here makes the failure happen
+        # at validation, where it costs nothing.
+        if not 3 <= len(scene.slides_ru) <= 5:
+            return False, (f"{scene.id}: carousel needs 3-5 body slides (plus cover "
+                           f"and closing slide), has {len(scene.slides_ru)}")
         if len(scene.slides_ru) != len(scene.slides_en):
             return False, f"{scene.id}: slides_ru and slides_en differ in length"
         for i, slide in enumerate(scene.slides_ru):

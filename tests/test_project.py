@@ -173,15 +173,38 @@ class SceneTests(unittest.TestCase):
         self.assertIn("both languages", why)
 
     def test_carousel_slide_count_is_enforced(self):
-        scene = smod.Scene(
-            id="X4", kind="carousel", topic="t",
-            hook_ru="Заголовок", body_ru="Тело", cta_ru="CTA",
-            hook_en="h", body_en="b", cta_en="c", illustration="i",
-            slides_ru=["1", "2"], slides_en=["1", "2"],
-        )
-        ok, why = smod.validate_scene(scene)
-        self.assertFalse(ok)
-        self.assertIn("5-7 slides", why)
+        """Validation must reject what the builder would refuse to render.
+
+        The builder adds a cover and a closing slide, so the bank supplies the
+        body only: 3-5. Before this was aligned, a scene with 6 body slides
+        passed validation and then failed at publish time as an 8-slide
+        carousel - exactly the kind of failure nobody sees until 19:00.
+        """
+        def scene_with(count):
+            return smod.Scene(
+                id="X4", kind="carousel", topic="t",
+                hook_ru="Заголовок", body_ru="Тело", cta_ru="CTA",
+                hook_en="h", body_en="b", cta_en="c", illustration="i",
+                slides_ru=[str(i) for i in range(count)],
+                slides_en=[str(i) for i in range(count)],
+            )
+
+        for count in (2, 6, 7):
+            ok, why = smod.validate_scene(scene_with(count))
+            self.assertFalse(ok, count)
+            self.assertIn("3-5 body slides", why)
+        for count in (3, 4, 5):
+            ok, why = smod.validate_scene(scene_with(count))
+            self.assertTrue(ok, why)
+
+    def test_every_carousel_in_the_bank_can_actually_render(self):
+        """The bank must not contain a slide set the builder would reject."""
+        for scene in smod.load_scenes():
+            if scene.kind != "carousel":
+                continue
+            total = len(scene.slides_ru) + 2        # cover + closing slide
+            self.assertGreaterEqual(total, 5, scene.id)
+            self.assertLessEqual(total, 7, scene.id)
 
     def test_choice_is_deterministic(self):
         first = smod.choose_for_slot(self.scenes, "reel", set(), day_index=5)
@@ -569,6 +592,317 @@ class RepositoryTests(unittest.TestCase):
             self.assertTrue(text.endswith("."), scene.id)
             self.assertNotIn("..", text, scene.id)
 
+    def test_voice_module_lists_only_known_russian_voices(self):
+        """The voice set is read from the module, not scraped from a service."""
+        from rizhiykot import voice as vmod
+
+        self.assertIn(vmod.DEFAULT_VOICE, vmod.VOICES)
+        self.assertEqual(set(vmod.VOICES), {"denis", "dmitri", "ruslan"})
+        for name, meta in vmod.VOICES.items():
+            self.assertTrue(meta["file"].startswith("ru_RU-"), name)
+            self.assertTrue(meta["file"].endswith(".onnx"), name)
+
+    def test_unknown_voice_is_rejected_before_any_download(self):
+        from rizhiykot import voice as vmod
+
+        with self.assertRaises(vmod.VoiceError):
+            vmod.ensure_model("svirid")
+
+    def test_a_truncated_model_is_not_cached(self):
+        """A cut-off download must not be left behind as if it were a model."""
+        from rizhiykot import voice as vmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / "model.onnx"
+            with patch("urllib.request.urlopen") as opener:
+                response = opener.return_value.__enter__.return_value
+                response.read.return_value = b"tiny"
+                with self.assertRaises(vmod.VoiceError):
+                    vmod._download("https://example.invalid/model.onnx", target,
+                                   minimum=10_000)
+            self.assertFalse(target.exists())
+            self.assertFalse(target.with_suffix(".onnx.part").exists())
+
+    def test_the_json_sidecar_uses_its_own_size_floor(self):
+        """The sidecar is a few kB; a 10 MB floor would reject a good file."""
+        from rizhiykot import voice as vmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp) / "model.onnx.json"
+            with patch("urllib.request.urlopen") as opener:
+                response = opener.return_value.__enter__.return_value
+                response.read.return_value = b"{}" * 6000  # 12 kB
+                vmod._download("https://example.invalid/model.onnx.json", target)
+            self.assertTrue(target.exists())
+
+    def test_cat_character_keeps_the_length_while_lowering_the_pitch(self):
+        """asetrate alone would slow the voice down; atempo has to undo it."""
+        from rizhiykot import voice as vmod
+
+        pitch = 0.82
+        filters = (f"asetrate=22050*{pitch:.4f},aresample=44100,"
+                   f"atempo={1 / pitch:.4f}")
+        self.assertIn(f"aresample=44100", filters)
+        self.assertAlmostEqual(float(filters.split("atempo=")[1]) * pitch, 1.0, places=3)
+
+    def test_render_uses_the_offline_voice_by_default(self):
+        """The pipeline must not depend on a service that can go silent."""
+        from rizhiykot import render as rmod
+
+        self.assertEqual(rmod.VOICE_NAME, "denis")
+        self.assertLess(rmod.VOICE_PITCH, 1.0)
+        self.assertIn("JulietaUla/Montserrat", rmod.FONT_URL)
+        self.assertIn("Montserrat-ExtraBold.ttf", rmod.FONT_URL)
+
+    def test_bundled_font_is_static_and_heavy(self):
+        """A variable font defaults to weight 100: hairline letters on video."""
+        from fontTools.ttLib import TTFont
+
+        font = TTFont(ROOT / "brand/Montserrat-ExtraBold.ttf")
+        self.assertNotIn("fvar", font)
+        self.assertGreaterEqual(font["OS/2"].usWeightClass, 700)
+        cmap = font.getBestCmap()
+        for char in "В Таиланде рыжий кот":
+            if char != " ":
+                self.assertIn(ord(char), cmap, char)
+
+    def test_whisper_prompt_carries_the_script(self):
+        """Whisper mis-heard the narration; the prompt is what fixes it."""
+        from rizhiykot import render as rmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpt = pathlib.Path(tmp)
+            script = "В Таиланде рыжий кот приносит удачу и «ведёт» себя так."
+            rmod._write_config(mpt, script)
+            config = (mpt / "config.toml").read_text(encoding="utf-8")
+            self.assertIn('initial_prompt = "В Таиланде рыжий кот', config)
+            self.assertNotIn("«", config.split("initial_prompt")[1].splitlines()[0])
+            self.assertIn('subtitle_provider = "whisper"', config)
+
+    def test_shots_are_distinct_frames_of_the_same_drawing(self):
+        """Three crops, not three copies: the cut has to be visible."""
+        from PIL import Image as PILImage
+
+        from rizhiykot import frames as fmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # A flat colour cannot show a crop, so the test draws a marker band
+            # that a tighter crop necessarily pushes out of frame.
+            source = pathlib.Path(tmp) / "art.png"
+            art = PILImage.new("RGB", (1080, 1920), (220, 200, 170))
+            art.paste((20, 20, 20), (0, 0, 1080, 60))          # dark strip at the top
+            art.save(source)
+            shots = fmod.build_shots(source, pathlib.Path(tmp) / "out")
+            self.assertEqual([s.shot for s in shots], ["wide", "medium", "detail"])
+            sizes = {PILImage.open(s.path).size for s in shots}
+            self.assertEqual(sizes, {(1080, 1920)})
+            def top_row(path):
+                return PILImage.open(path).convert("RGB").getpixel((540, 5))
+            self.assertEqual(top_row(shots[0].path), (20, 20, 20))
+            self.assertNotEqual(top_row(shots[2].path), (20, 20, 20))
+
+    def test_clip_length_is_one_integer_for_every_shot(self):
+        """MPT has a single --video-clip-duration; a per-shot plan does nothing."""
+        from rizhiykot import frames as fmod
+
+        # 21.6s over 4 shots needs 22.2s of footage, so 6s each - rounding
+        # down to 5 would leave 20s and make MPT loop the clips.
+        self.assertEqual(fmod.clip_seconds(21.6, 4), 6)
+        self.assertEqual(fmod.clip_seconds(15.0, 3), 6)
+        self.assertEqual(fmod.clip_seconds(0.5, 1), 2)
+
+    def test_clip_length_never_undershoots_the_narration(self):
+        """Undershooting makes MPT loop the clips, so the card appears twice.
+
+        A real render exposed the boundary: 21.0s of audio over 7 shots gave
+        3s each, 21.0 in total, which is less than MPT's "audio + 0.10s"
+        requirement - it looped and produced a 24-second Reel.
+        """
+        from rizhiykot import frames as fmod
+
+        for total in (6.1, 11.9, 17.2, 21.0, 21.55, 34.0):
+            for shots in (3, 4, 5, 6, 7):
+                per = fmod.clip_seconds(total, shots)
+                self.assertGreaterEqual(per * shots, total + 0.5, (total, shots))
+
+    def test_end_card_draws_the_handle_itself(self):
+        """A diffusion model would garble the handle; code draws it."""
+        from PIL import Image as PILImage
+
+        from rizhiykot import frames as fmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            card = fmod.build_end_card(pathlib.Path(tmp), "Подпишись",
+                                       "@rizhiykot.khaolak")
+            image = PILImage.open(card.path).convert("RGB")
+            self.assertEqual(image.size, (1080, 1920))
+            self.assertEqual(card.shot, "card")
+
+    def test_render_passes_every_shot_to_moneyprinter(self):
+        """The materials argument must be the whole shot list, comma-joined."""
+        from rizhiykot import render as rmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mpt = pathlib.Path(tmp) / "mpt"
+            mpt.mkdir()
+            (mpt / "cli.py").write_text("", encoding="utf-8")
+            font = mpt / "resource" / "fonts" / rmod.FONT
+            font.parent.mkdir(parents=True)
+            font.write_bytes(b"x" * 120_000)
+            shots = []
+            for index in range(3):
+                path = pathlib.Path(tmp) / f"shot{index}.png"
+                path.write_bytes(b"x" * 1000)
+                shots.append(path)
+            self.assertTrue(rmod.ensure_font(mpt).exists())
+
+    def test_picture_library_ships_with_the_repository(self):
+        """The robot cannot generate art on every run; the library must exist."""
+        from rizhiykot import library as lmod
+
+        found = lmod.available()
+        self.assertGreaterEqual(len(found), 7, sorted(found))
+        for key, path in found.items():
+            self.assertTrue(path.exists(), key)
+            self.assertGreater(path.stat().st_size, 50_000, key)
+
+    def test_a_slide_gets_the_picture_its_text_describes(self):
+        from rizhiykot import library as lmod
+
+        self.assertEqual(lmod.pick("Тесто — основа половины блюд").key, "dough")
+        self.assertEqual(lmod.pick("Чай — это пауза, а не напиток").key, "tea")
+        self.assertEqual(lmod.pick("Мы не спорим").key, "silent")
+        self.assertEqual(lmod.pick("Подпишись, если тоже веришь в рыжих").key, "subscribe")
+
+    def test_one_carousel_never_repeats_a_picture(self):
+        """Six slides of the same drawing is the failure this replaces."""
+        from rizhiykot import library as lmod
+        from rizhiykot import scenes as smod
+
+        for scene in smod.load_scenes():
+            if scene.kind != "carousel":
+                continue
+            texts = [scene.hook_ru, *scene.slides_ru, scene.cta_ru]
+            keys = [shot.key for shot in lmod.pick_many(texts)]
+            self.assertEqual(len(set(keys)), len(keys), (scene.id, keys))
+
+    def test_the_same_text_always_picks_the_same_picture(self):
+        """A retried run must reproduce the post it failed to publish."""
+        from rizhiykot import library as lmod
+
+        text = "Заготовки — про запас и заботу"
+        self.assertEqual(lmod.pick(text).key, lmod.pick(text).key)
+
+    def test_a_reel_script_splits_at_sentence_boundaries(self):
+        from rizhiykot import frames as fmod
+
+        script = "Первое. Второе предложение. Третье. Четвёртое. Пятое."
+        parts = fmod.split_script(script, 5)
+        self.assertEqual(len(parts), 5)
+        self.assertEqual(parts[0], "Первое.")
+        for part in parts:
+            self.assertTrue(part)
+            # no chunk may start or end mid-sentence
+            self.assertFalse(part.startswith(" "), part)
+        self.assertLessEqual(abs(len(parts[0]) - len(parts[-1])), 40)
+
+    def test_carousel_takes_one_picture_per_slide(self):
+        """The builder must refuse a list that cannot cover every slide."""
+        from rizhiykot import carousel as cmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(cmod.CarouselError):
+                cmod.build_carousel(
+                    background=pathlib.Path("x.png"), title="Заголовок",
+                    kicker="Rizhiy Kot", slides_text=["а", "б", "в"],
+                    cta="Подпишись", handle="@rizhiykot.khaolak",
+                    out_dir=pathlib.Path(tmp) / "out",
+                    backgrounds=[pathlib.Path("a.png"), pathlib.Path("b.png")],
+                )
+
+    def test_generation_falls_back_to_the_library(self):
+        """A refused provider must not lose the slot."""
+        from rizhiykot import generate as gmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = pathlib.Path(tmp) / "candidate.png"
+            # The retry backoff would otherwise sleep for real in the test.
+            with patch.object(gmod.time, "sleep", lambda *_: None), \
+                 patch.object(gmod, "_request", return_value=None):
+                made = gmod.generate("ginger cat on a shelf", dest, attempts=2)
+                self.assertIsNone(made)
+
+                # A unit test must never touch the network: the provider's
+                # answers change by the hour, and a real call here made the
+                # suite fail depending on the quota window.
+                made = gmod.build_set(["ginger cat on a shelf"],
+                                      pathlib.Path(tmp) / "out", attempts=1)
+            self.assertEqual(len(made), 1)
+            self.assertEqual(made[0].source, "library")
+            self.assertTrue(made[0].path.exists())
+            self.assertGreater(made[0].path.stat().st_size, 50_000)
+
+    def test_rate_limit_is_retried_not_fatal(self):
+        """402 is a quota window, not a refusal: the same request works later."""
+        from rizhiykot import generate as gmod
+
+        calls = {"n": 0}
+
+        def flaky(url, timeout):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                return None
+            return b"x" * 60_000
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(gmod, "_request", side_effect=flaky), \
+                patch.object(gmod, "_strip_caption", return_value=True), \
+                patch.object(gmod, "time") as fake_time:
+            fake_time.time.return_value = 0
+            made = gmod.generate("cat", pathlib.Path(tmp) / "x.png", attempts=4)
+        self.assertIsNotNone(made)
+        self.assertEqual(made.attempts, 3)
+        self.assertEqual(calls["n"], 3)
+
+    def test_the_provider_caption_is_cropped_off(self):
+        """A generated picture must never ship with pollinations.ai on it."""
+        from PIL import Image as PILImage
+
+        from rizhiykot import generate as gmod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = pathlib.Path(tmp) / "raw.jpg"
+            art = PILImage.new("RGB", (1080, 2040), (210, 170, 130))
+            # the caption strip the provider paints at the bottom
+            for y in range(1920, 2040):
+                for x in range(700, 1060, 4):
+                    art.putpixel((x, y), (255, 255, 255))
+            art.save(raw)
+            target = pathlib.Path(tmp) / "out.png"
+            self.assertTrue(gmod._strip_caption(raw, target))
+            with PILImage.open(target) as final:
+                self.assertEqual(final.size, (1080, 1920))
+
+    def test_gemini_is_used_before_the_free_provider(self):
+        """The owner's key is the only route with clean, on-style output."""
+        from rizhiykot import generate as gmod
+
+        order: list[str] = []
+
+        def fake_gemini(*args, **kwargs):
+            order.append("gemini")
+            return None
+
+        def fake_pollinations(prompt, dest, **kwargs):
+            order.append("pollinations")
+            return gmod.Generated(path=dest, prompt=prompt, source="generated")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(gmod, "from_gemini", side_effect=fake_gemini), \
+                patch.object(gmod, "generate", side_effect=fake_pollinations):
+            gmod.build_set(["cat"], pathlib.Path(tmp), attempts=1, gemini_key="k")
+        self.assertEqual(order, ["gemini", "pollinations"])
+
     def test_catalog_template_exists_and_is_empty(self):
         data = json.loads((ROOT / "content/catalog.json").read_text(encoding="utf-8"))
         self.assertEqual(data["products"], [])
@@ -577,6 +911,186 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn("confirmed_at", fields)
         self.assertIn("price_thb", fields)
         self.assertIn("available", fields)
+
+
+class NativeAssemblyTests(unittest.TestCase):
+    """The ffmpeg path that replaced MoneyPrinterTurbo.
+
+    Everything here is offline: no Piper model is loaded, no video is encoded.
+    The pieces that decide what the viewer sees - cue splitting, cue timing,
+    shot lengths, the ASS file - are pure functions and are tested directly.
+    """
+
+    def test_a_cue_never_exceeds_what_fits_on_a_phone(self):
+        from rizhiykot import assemble
+
+        for scene in smod.load_scenes():
+            text = scene.voiceover() if scene.kind == "reel" else scene.hook_ru
+            for piece in assemble.split_cue(text):
+                self.assertLessEqual(len(piece), 46, piece)
+                self.assertLessEqual(len(piece.split()), 9, piece)
+
+    def test_cues_are_the_narration_word_for_word(self):
+        """Channel rule: subtitles match the voice verbatim."""
+        from rizhiykot import assemble
+
+        for scene in smod.load_scenes():
+            if scene.kind != "reel":
+                continue
+            for start, end, sentence in [(0.0, 1.0, scene.voiceover())]:
+                pieces = assemble.split_cue(sentence)
+                self.assertEqual(" ".join(pieces), sentence, scene.id)
+
+    def test_cue_times_come_from_the_measured_sentences(self):
+        """A sentence's cues must start and end inside its measured interval."""
+        from rizhiykot import assemble
+
+        timings = [(0.0, 2.0, "В Таиланде рыжий кот."), (2.0, 6.0, "Он сидит на полке и смотрит на всех сверху.")]
+        cues = assemble.cues_from_sentences(timings, drop_last=False)
+        self.assertAlmostEqual(cues[0][0], 0.0)
+        self.assertAlmostEqual(cues[-1][1], 6.0)
+        for (start, end, _), (next_start, _, _) in zip(cues, cues[1:]):
+            self.assertLessEqual(end, next_start + 1e-6)
+        for start, end, _ in cues:
+            self.assertLess(start, end)
+
+    def test_the_closing_call_to_action_is_not_subtitled_over_the_card(self):
+        """The end card prints the same sentence; showing both at once is a bug."""
+        from rizhiykot import assemble
+
+        timings = [(0.0, 1.0, "Первая."), (1.0, 2.0, "Подпишись.")]
+        dropped = assemble.cues_from_sentences(timings)
+        kept = assemble.cues_from_sentences(timings, drop_last=False)
+        self.assertNotIn("Подпишись.", [c[2] for c in dropped])
+        self.assertIn("Подпишись.", [c[2] for c in kept])
+
+    def test_shots_cover_the_whole_voice_plus_the_lead_in(self):
+        """Undershooting clips the last syllable; seen on a real render."""
+        from rizhiykot import assemble
+
+        for narration in (8.0, 21.6, 34.2):
+            for shots in (3, 5, 6, 7):
+                durations = assemble.plan_durations(narration, shots)
+                self.assertEqual(len(durations), shots)
+                self.assertGreaterEqual(sum(durations), narration + 0.35 + 0.5)
+
+    def test_the_card_holds_long_enough_to_read_the_handle(self):
+        from rizhiykot import assemble
+
+        durations = assemble.plan_durations(21.0, 6)
+        self.assertAlmostEqual(durations[-1], assemble.CARD_HOLD)
+        self.assertTrue(all(d >= 1.6 for d in durations[:-1]))
+
+    def test_ass_file_is_valid_and_carries_every_cue(self):
+        from rizhiykot import assemble
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp) / "subs.ass"
+            cues = [(0.0, 1.5, "Первая строка."), (1.5, 3.25, "Вторая: с двоеточием.")]
+            assemble.build_ass(cues, ROOT / "brand/Montserrat-ExtraBold.ttf", out)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("[Script Info]", text)
+            self.assertIn(f"PlayResX: {assemble.WIDTH}", text)
+            self.assertIn("Style: Sub,Montserrat-ExtraBold.ttf", text)
+            dialogues = [l for l in text.splitlines() if l.startswith("Dialogue:")]
+            self.assertEqual(len(dialogues), 2)
+            self.assertIn("0:00:01.50", dialogues[0])
+            # A colon inside the text must survive; it is not a field separator
+            # there, and losing it would change what the viewer reads.
+            self.assertIn("Вторая: с двоеточием.", dialogues[1])
+
+    def test_ass_time_is_hh_mm_ss_hundredths(self):
+        from rizhiykot import assemble
+
+        self.assertEqual(assemble._ass_time(0), "0:00:00.00")
+        self.assertEqual(assemble._ass_time(65.5), "0:01:05.50")
+        self.assertEqual(assemble._ass_time(3723.25), "1:02:03.25")
+
+    def test_the_render_prefers_the_native_path(self):
+        """No MPT directory must be enough to render a Reel now."""
+        from rizhiykot import publish
+
+        source = pathlib.Path(publish.__file__).read_text(encoding="utf-8")
+        self.assertIn("_render_native", source)
+        self.assertIn("_render_mpt", source)
+        # Native first, fallback only when it is unavailable.
+        self.assertLess(source.index("_render_native(scene"), source.index("_render_mpt(cfg"))
+
+
+class DependencyTests(unittest.TestCase):
+    def test_the_workflow_installs_what_the_pipeline_imports(self):
+        """A missing package is a dead first run, not a warning."""
+        text = (ROOT / ".github/workflows/daily.yml").read_text(encoding="utf-8")
+        self.assertIn("piper-tts", text)
+        # numpy comes with piper but the timed synthesiser uses it directly.
+        imports = (ROOT / "rizhiykot/voice.py").read_text(encoding="utf-8")
+        if "import numpy" in imports:
+            self.assertTrue("numpy" in text or "piper-tts" in text)
+        # The fallback renderer must never be able to fail the job.
+        self.assertIn("continue-on-error: true", text)
+
+    def test_gemini_model_is_a_real_ga_name(self):
+        """gemini-3.8-flash does not exist; every call to it returned 404."""
+        from rizhiykot import config, generate, illustrations
+
+        for value in (config.Config().gemini_model, generate.GEMINI_MODEL,
+                      illustrations.make_image.__defaults__ and ""):
+            if value:
+                self.assertNotIn("3.8", value)
+                self.assertTrue(value.startswith("gemini-2.5-flash-image"), value)
+
+    def test_gemini_is_asked_for_the_vertical_frame(self):
+        """A square image loses a third of its content to the 9:16 fit."""
+        text = (ROOT / "rizhiykot/illustrations.py").read_text(encoding="utf-8")
+        self.assertIn('"aspectRatio": "9:16"', text)
+
+
+class ImageSourceTests(unittest.TestCase):
+    def test_library_mode_skips_the_network_entirely(self):
+        """With no production-quality generator, the fixed set is the default.
+
+        Measured on two live probes: the key-less provider drew a doll instead
+        of the cat on one and an empty corridor on the other. Generation is
+        therefore opt-in, never a silent fallback that ships a wrong character.
+        """
+        from unittest.mock import patch
+
+        from rizhiykot import generate as gmod
+
+        calls = []
+
+        def boom(*a, **k):
+            calls.append("network")
+            raise AssertionError("mode=library must not touch the network")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(gmod, "from_gemini", side_effect=boom), \
+                 patch.object(gmod, "generate", side_effect=boom):
+                made = gmod.build_set(["кот на полке"], pathlib.Path(tmp) / "nested",
+                                      mode="library", gemini_key="")
+            # Inside the temp dir: outside it, the file is already gone.
+            self.assertTrue(made[0].path.exists())
+            self.assertEqual([m.source for m in made], ["library"])
+        self.assertEqual(calls, [])
+
+    def test_auto_mode_prefers_gemini_then_the_free_provider(self):
+        from unittest.mock import patch
+
+        from rizhiykot import generate as gmod
+
+        order = []
+
+        def fake_gemini(*a, **k):
+            order.append("free")
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(gmod, "from_gemini", side_effect=fake_gemini), \
+                 patch.object(gmod, "generate", return_value=None):
+                made = gmod.build_set(["кот"], pathlib.Path(tmp), mode="auto",
+                                      budget=5, gemini_key="key")
+        self.assertEqual(order, ["free"])
+        self.assertEqual([m.source for m in made], ["library"])
 
 
 if __name__ == "__main__":

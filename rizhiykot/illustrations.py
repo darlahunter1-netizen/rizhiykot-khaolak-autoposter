@@ -149,15 +149,53 @@ def from_pollinations(prompt: str, dest: Path, timeout: int = 90) -> Image | Non
     return Image(path=normalised, source="pollinations", width=width, height=height)
 
 
-def from_gemini(prompt: str, dest: Path, api_key: str, model: str, timeout: int = 120) -> Image | None:
-    """Free-tier Gemini image generation. Optional; silently skipped on failure."""
+def from_gemini(prompt: str, dest: Path, api_key: str, model: str, timeout: int = 120,
+                suffix: str = STYLE_SUFFIX, reference: Path | None = None) -> Image | None:
+    """Free-tier Gemini image generation. Optional; silently skipped on failure.
+
+    Two details make the difference between "an illustration" and "an
+    illustration of *this* channel":
+
+      * `suffix=""` when the caller already composed a full style prompt -
+        appending the suffix again produced contradictory instructions;
+      * `reference` sends one picture from the bundled library as a style
+        anchor. Without it the model reads "storybook" loosely and returns a
+        3D render with soft shading, which is a different channel's look.
+    """
     if not api_key:
         return None
     url = GEMINI_IMAGE.format(model=model)
+    parts: list[dict] = []
+    if reference is not None and Path(reference).exists():
+        import base64 as _b64
+        import mimetypes as _mt
+
+        data = Path(reference).read_bytes()
+        parts.append({
+            "inlineData": {
+                "mimeType": _mt.guess_type(str(reference))[0] or "image/jpeg",
+                "data": _b64.b64encode(data).decode(),
+            }
+        })
+        parts.append({
+            "text": "Match the drawing style of the reference picture exactly: "
+                    "flat 2D vector illustration, thick clean outlines, flat "
+                    "colour fills, no 3D rendering, no photorealism, no soft "
+                    "shading, no gradients on the characters.\n\nScene: "
+                    + prompt + suffix
+        })
+    else:
+        parts.append({"text": prompt + suffix})
     body = json.dumps(
         {
-            "contents": [{"parts": [{"text": prompt + STYLE_SUFFIX}]}],
-            "generationConfig": {"responseModalities": ["IMAGE"]},
+            "contents": [{"parts": parts}],
+            "generationConfig": {
+                "responseModalities": ["IMAGE"],
+                # Ask for the vertical frame directly. Without it the model
+                # returns a square picture and the 9:16 fit crops a third of it
+                # away - the cat's head is usually what goes first.
+                "imageConfig": {"aspectRatio": "9:16"},
+            },
         }
     ).encode()
     request = urllib.request.Request(
@@ -235,7 +273,7 @@ def make_image(
     *,
     pollinations_enabled: bool = True,
     gemini_key: str = "",
-    gemini_model: str = "gemini-3.8-flash",
+    gemini_model: str = "gemini-2.5-flash-image",
 ) -> Image:
     """Return an image, or raise only if even the mascot could not be drawn.
 

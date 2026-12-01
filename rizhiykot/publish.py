@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import buffer as buffer_mod
-from . import illustrations, render as render_mod, scenes as scenes_mod
+from . import frames as frames_mod, generate as generate_mod, render as render_mod, scenes as scenes_mod
 from .config import Config, ConfigError
 from .state import State
 
@@ -78,46 +78,144 @@ def plan_slot(cfg: Config, state: State, kind: str, day_key: str) -> scenes_mod.
     return chosen
 
 
+def _copy_as_png(source: Path, target: Path) -> Path:
+    """MPT accepts images by path; normalise to PNG so a JPEG never surprises it."""
+    from PIL import Image as PILImage
+
+    with PILImage.open(source) as image:
+        image.convert("RGB").save(target, "PNG")
+    return target
+
+
 def build_media(cfg: Config, scene: scenes_mod.Scene, work: Path) -> tuple[list[Path], str]:
-    """Return the files to host and a one-word description of where they came from."""
+    """Return the files to host and a one-word description of where they came from.
+
+    Every picture is **generated at run time** from the text of its own slide
+    (`rizhiykot/generate.py`). The only key-less image service rate-limits hard
+    - measured here, roughly one request in three succeeds and the rest answer
+    402, which is a quota, not a bill - so generation retries with backoff,
+    crops the provider's caption off, and falls back to the bundled library
+    picture for any single slot it could not fill. A post always publishes;
+    it never waits forever for an image.
+    """
     work.mkdir(parents=True, exist_ok=True)
-    image = illustrations.make_image(
-        scene.illustration,
-        work / f"{scene.id}.png",
-        pollinations_enabled=cfg.pollinations_enabled,
-        gemini_key=cfg.gemini_key,
-        gemini_model=cfg.gemini_model,
-    )
-    _log(f"  illustration: {image}")
+    source = "generated"
 
     if scene.kind == "carousel":
         from .carousel import build_carousel
 
+        # One generated picture per slide, drawn from that slide's own text, so
+        # no two slides in a carousel show the same scene.
+        texts = [scene.hook_ru, *scene.slides_ru, scene.cta_ru]
+        made = generate_mod.build_set(
+            texts, work / f"{scene.id}_pics", prefix=f"{scene.id}_",
+            gemini_key=cfg.gemini_key, gemini_model=cfg.gemini_model,
+            mode=cfg.image_source,
+        )
+        _log(f"  pictures: {[m.source for m in made]}")
+        if any(m.source == "library" for m in made):
+            source = "generated+library"
+        chosen = [m.path for m in made]
         slides = build_carousel(
-            background=image.path,
+            background=chosen[0],
             title=scene.hook_ru,
             kicker="Rizhiy Kot",
             slides_text=scene.slides_ru,
             cta=scene.cta_ru,
             handle="@rizhiykot.khaolak",
             out_dir=work / f"{scene.id}_slides",
+            backgrounds=chosen,
         )
         _log(f"  slides: {len(slides)}")
-        return [s.path for s in slides], image.source
+        return [s.path for s in slides], source
 
-    reel = render_mod.render_reel(
+    # A real cut, not crops of one drawing: each phrase of the script gets the
+    # picture whose scene it describes. The words are split into as many
+    # segments as the video needs, and the library answers each segment.
+    shot_dir = work / f"{scene.id}_shots"
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    segments = frames_mod.split_script(scene.voiceover(), 5)
+    made = generate_mod.build_set(
+        segments, shot_dir, prefix="shot_",
+        gemini_key=cfg.gemini_key, gemini_model=cfg.gemini_model,
+        mode=cfg.image_source,
+    )
+    if any(m.source == "library" for m in made):
+        source = "generated+library"
+    materials = [m.path for m in made]
+    _log(f"  pictures: {[m.source for m in made]}")
+    card = frames_mod.build_end_card(shot_dir, scene.cta_ru, "@rizhiykot.khaolak")
+    materials.append(card.path)
+    _log(f"  shots: {[p.name for p in materials]}")
+    _log(f"  picture source: {source}")
+
+    if os.getenv("RIZHIYKOT_NO_RENDER") == "1":
+        _log("  render: skipped (RIZHIYKOT_NO_RENDER=1)")
+        return [], source
+
+    reel = _render_native(scene, materials, work)
+    if reel is None:
+        _log("  native render unavailable, falling back to MoneyPrinterTurbo")
+        reel = _render_mpt(cfg, scene, materials, work)
+    if reel is None:
+        _log("  render: skipped (dry run)")
+        return [], source
+    _log(f"  reel: {reel.path.name} {reel.duration:.1f}s {reel.width}x{reel.height}")
+    return [reel.path], source
+
+
+def _render_native(scene: scenes_mod.Scene, materials: list[Path], work: Path):
+    """Voice -> timed subtitles -> ffmpeg. The default path.
+
+    Returns None when the tooling is missing (no Piper, no ffmpeg) so the
+    caller can fall back; a *failed* render raises, because a silent fallback
+    would hide a real defect behind a slower renderer that happens to work.
+    """
+    try:
+        from . import assemble as assemble_mod
+        from . import voice as voice_mod
+    except ImportError as exc:  # pragma: no cover - installed together
+        _log(f"  native render: not importable ({exc})")
+        return None
+    if not voice_mod.available():
+        return None
+
+    voiceover = voice_mod.build_voiceover(scene.voiceover(), work)
+    _log(f"  voice: {voiceover.voice} {voiceover.duration:.1f}s, "
+         f"{len(voiceover.sentences)} sentence(s) timed")
+    durations = assemble_mod.plan_durations(voiceover.duration, len(materials))
+    cues = assemble_mod.cues_from_sentences(voiceover.sentences)
+    font = Path(__file__).resolve().parent.parent / "brand" / assemble_mod.FONT
+    result = assemble_mod.assemble(
+        shots=materials,
+        labels=[Path(m).stem for m in materials],
+        durations=durations,
+        voiceover=voiceover.path,
+        sentences=cues,
+        font_path=font,
+        work=work / "assembly",
+        out_path=work / f"reel_{scene.id}.mp4",
+    )
+    _log(f"  subtitles: {len(result.subtitles)} cue(s), all verbatim")
+    return result
+
+
+def _render_mpt(cfg: Config, scene: scenes_mod.Scene, materials: list[Path], work: Path):
+    """The old renderer, kept as a fallback for machines without Piper."""
+    if not cfg.mpt_dir or not (Path(cfg.mpt_dir) / "cli.py").exists():
+        return None
+    estimate = max(6.0, len(scene.voiceover()) / 14.0)
+    return render_mod.render_reel(
         script=scene.voiceover(),
-        illustration=image.path,
+        illustration=materials[0],
         terms=scene.terms,
         mpt_dir=Path(cfg.mpt_dir),
         out_dir=work,
-        dry_run=not cfg.mpt_dir or os.getenv("RIZHIYKOT_NO_RENDER") == "1",
+        dry_run=False,
+        illustrations=materials,
+        clip_seconds=frames_mod.clip_seconds(estimate, len(materials)),
+        trim_to=estimate + 0.4,
     )
-    if reel is None:
-        _log("  render: skipped (dry run)")
-        return [], image.source
-    _log(f"  reel: {reel.path.name} {reel.duration:.1f}s {reel.width}x{reel.height}")
-    return [reel.path], image.source
 
 
 def schedule_day(

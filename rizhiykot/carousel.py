@@ -99,18 +99,38 @@ def _background(image_path: Path, blur: int = 0) -> "Image.Image":
 
 
 def _scrim(canvas: "Image.Image", top: float, bottom: float) -> "Image.Image":
-    """Darken a band so text stays readable whatever the illustration does."""
+    """Darken a band so text stays readable whatever the illustration does.
+
+    The band is *measured* rather than guessed: the artwork's own brightness in
+    the text area decides the strength. A pale picture gets a light veil and
+    keeps its detail; a dark or busy one gets a heavy veil, because a caption
+    that cannot be read is a lost post. A gradient keeps the edge invisible.
+    """
+    band = canvas.convert("L").crop((0, int(HEIGHT * top), WIDTH, int(HEIGHT * bottom)))
+    pixels = list(band.getdata())
+    mean = sum(pixels) / max(1, len(pixels))          # 0..255
+
+    # Below ~110 the cream text already contrasts well; above ~200 it needs help.
+    strength = 96 + int(max(0.0, min(1.0, (mean - 90) / 130)) * 96)
     overlay = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     band_top, band_bottom = int(HEIGHT * top), int(HEIGHT * bottom)
     for y in range(band_top, min(band_bottom, HEIGHT)):
         progress = (y - band_top) / max(1, band_bottom - band_top)
-        # 210 was so opaque that the illustration disappeared behind a grey
-        # wall; 132 still guarantees contrast for cream text on any artwork
-        # while leaving the picture recognisable.
-        alpha = int(132 * (1 - abs(progress - 0.5) * 0.85))
+        alpha = int(strength * (1 - abs(progress - 0.5) * 0.9))
         draw.line([(0, y), (WIDTH, y)], fill=(43, 26, 18, alpha))
     return Image.alpha_composite(canvas.convert("RGBA"), overlay).convert("RGB")
+
+
+def _text_with_outline(draw, xy, text: str, font, fill=CREAM,
+                       stroke=(43, 26, 18), width: int = 4) -> None:
+    """Draw the caption with a hard outline.
+
+    Seen on a real carousel: cream text on a pale window slid to unreadable.
+    The scrim adapts to the artwork, but the outline is what guarantees the
+    glyph edge whatever sits behind it.
+    """
+    draw.text(xy, text, font=font, fill=fill, stroke_width=width, stroke_fill=stroke)
 
 
 def build_cover(background: Path, title: str, kicker: str, out: Path) -> Slide:
@@ -125,7 +145,7 @@ def build_cover(background: Path, title: str, kicker: str, out: Path) -> Slide:
     total = len(lines) * line_height
     y = (HEIGHT - total) // 2
     for line in lines:
-        draw.text((MARGIN, y), line, font=font, fill=CREAM)
+        _text_with_outline(draw, (MARGIN, y), line, font)
         y += line_height
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -145,7 +165,7 @@ def build_body(background: Path, text: str, number: int, total: int, out: Path) 
     total_height = len(lines) * line_height
     y = (HEIGHT - total_height) // 2
     for line in lines:
-        draw.text((MARGIN, y), line, font=font, fill=CREAM)
+        _text_with_outline(draw, (MARGIN, y), line, font)
         y += line_height
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -201,8 +221,15 @@ def build_carousel(
     cta: str,
     handle: str,
     out_dir: Path,
+    backgrounds: list[Path] | None = None,
 ) -> list[Slide]:
-    """Cover + body slides + CTA. Text comes from code, never from the model."""
+    """Cover + body slides + CTA. Text comes from code, never from the model.
+
+    `backgrounds`, when given, is one picture per slide (cover, each body
+    slide, closing slide). A single shared background made every slide look
+    identical, which is the opposite of a carousel: each slide has its own
+    text, so each slide gets its own picture.
+    """
     if Image is None:
         raise CarouselError("Pillow is required to build carousel slides")
     # Instagram allows 2-10 slides. The product rule is 5-7 *including* the
@@ -215,13 +242,23 @@ def build_carousel(
             f"{len(slides_text)} body slides would make {total}"
         )
     out_dir.mkdir(parents=True, exist_ok=True)
-    slides = [build_cover(background, title, kicker, out_dir / "slide_01.png")]
+    if backgrounds:
+        if len(backgrounds) != total:
+            raise CarouselError(
+                f"expected {total} background pictures for {total} slides, "
+                f"got {len(backgrounds)}"
+            )
+        pictures = [Path(p) for p in backgrounds]
+    else:
+        pictures = [Path(background)] * total
+
+    slides = [build_cover(pictures[0], title, kicker, out_dir / "slide_01.png")]
     for i, text in enumerate(slides_text, start=2):
         slides.append(
-            build_body(background, text, i, total, out_dir / f"slide_{i:02d}.png")
+            build_body(pictures[i - 1], text, i, total, out_dir / f"slide_{i:02d}.png")
         )
     slides.append(
-        build_cta(background, cta, handle, out_dir / f"slide_{total:02d}.png")
+        build_cta(pictures[total - 1], cta, handle, out_dir / f"slide_{total:02d}.png")
     )
     for slide in slides:
         stamp_disclosure(slide.path)
