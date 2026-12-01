@@ -194,7 +194,13 @@ def build_payload(
     else:
         raise BufferError(f"unknown role {role!r}")
 
-    metadata = {"instagram": {"type": role, "shouldShareToFeed": True}}
+    # Buffer's Instagram vocabulary has no "carousel": the API rejects it with
+    # "Instagram does not support the 'carousel' post type. Valid types are
+    # post, story, or reel." A carousel is a plain `post` carrying an ordered
+    # list of images, which is exactly what the `assets` array already is.
+    # Found on the first live run; no amount of offline testing shows it.
+    post_type = "reel" if role == "reel" else "post"
+    metadata = {"instagram": {"type": post_type, "shouldShareToFeed": True}}
     return {
         "channelId": channel_id,
         "text": text,
@@ -214,8 +220,10 @@ def validate_payload(payload: dict) -> None:
     if not str(payload.get("dueAt", "")).endswith("Z"):
         raise BufferError("dueAt must be an ISO-8601 UTC timestamp ending in Z")
     instagram = (payload.get("metadata") or {}).get("instagram") or {}
-    if instagram.get("type") not in ("reel", "carousel"):
-        raise BufferError("metadata.instagram.type must be reel or carousel")
+    if instagram.get("type") not in ("reel", "post"):
+        raise BufferError(
+            "metadata.instagram.type must be 'reel' or 'post' "
+            "(Buffer rejects 'carousel'; a carousel is a post with several images)")
     if instagram.get("shouldShareToFeed") is not True:
         raise BufferError("metadata.instagram.shouldShareToFeed must be true")
     assets = payload.get("assets")

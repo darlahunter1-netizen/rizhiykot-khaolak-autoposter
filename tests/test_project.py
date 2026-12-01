@@ -227,9 +227,23 @@ class BufferPayloadTests(unittest.TestCase):
         payload = bmod.build_payload("ch", "text", "2026-11-20T05:00:00Z", "carousel", assets)
         bmod.validate_payload(payload)
         self.assertEqual(len(payload["assets"]), 6)
-        self.assertEqual(payload["metadata"]["instagram"]["type"], "carousel")
+        # Buffer's Instagram API has no "carousel" type: it rejects it with
+        # "Instagram does not support the 'carousel' post type. Valid types are
+        # post, story, or reel." A carousel is a post with several images.
+        self.assertEqual(payload["metadata"]["instagram"]["type"], "post")
         self.assertTrue(payload["aiAssisted"])
         self.assertEqual(payload["mode"], "customScheduled")
+
+    def test_the_carousel_type_is_the_one_buffer_accepts(self):
+        """The live API's own words: valid Instagram types are post, story, reel."""
+        assets = [bmod.image_asset(f"https://x/{i}.png") for i in range(3)]
+        payload = bmod.build_payload("ch", "t", "2026-11-20T05:00:00Z", "carousel", assets)
+        self.assertNotEqual(payload["metadata"]["instagram"]["type"], "carousel")
+        self.assertIn(payload["metadata"]["instagram"]["type"], ("post", "reel", "story"))
+        # And validation must reject the value that caused the outage.
+        payload["metadata"]["instagram"]["type"] = "carousel"
+        with self.assertRaises(bmod.BufferError):
+            bmod.validate_payload(payload)
 
     def test_reel_requires_exactly_one_video(self):
         with self.assertRaises(bmod.BufferError):
