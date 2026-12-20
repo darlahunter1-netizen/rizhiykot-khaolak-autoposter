@@ -78,6 +78,10 @@
     "2026-12-20": {
       "reel": "RK-R01",
       "carousel": "RK-C01"
+    },
+    "2026-12-21": {
+      "reel": "RK-R02",
+      "carousel": "RK-C02"
     }
   },
   "used": [
